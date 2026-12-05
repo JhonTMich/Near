@@ -50,6 +50,15 @@ class GlanceWidgetWorker(private val context: Context, params: WorkerParameters)
                 PeriodicWorkRequestBuilder<GlanceWidgetWorker>(15, TimeUnit.MINUTES).build())
         }
         /** [latest] replaces a refresh already running, so a change announced by a push is never skipped. */
+        /**
+         * The periodic refresh for a phone without widgets: kept if already scheduled, and its first run waits a
+         * full period, since the data was just synced. Running at once would race the publish that scheduled it.
+         */
+        fun ensurePeriodicUpdate(context: Context) {
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<GlanceWidgetWorker>(15, TimeUnit.MINUTES)
+                    .setInitialDelay(15, TimeUnit.MINUTES).build())
+        }
         fun enqueueRefresh(context: Context, latest: Boolean = false) {
             WorkManager.getInstance(context).enqueueUniqueWork("WidgetManualRefresh",
                 if (latest) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,

@@ -43,7 +43,7 @@ object WidgetStore {
         GlanceWidgetWorker.enqueueBoundaryUpdate(context)
         // Reminders, attendance and the late warning read this cache, also without a widget: keep it fresh
         // in the background instead of only when Near is opened.
-        GlanceWidgetWorker.enqueuePeriodicUpdate(context)
+        GlanceWidgetWorker.ensurePeriodicUpdate(context)
         // The reminder before your next activity follows the schedule saved here.
         com.example.findme.reminders.ActivityReminders.reschedule(context)
         // And the warning when you have not reached an activity that already started.
