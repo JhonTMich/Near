@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         receiveConfirmation(intent)
         com.example.findme.util.NotificationHelper.createNotificationChannel(this)
+        // Looks for a new version in the background too, and notifies it once.
+        com.example.findme.util.UpdateCheckWorker.schedule(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -163,6 +165,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveConfirmation(intent: Intent?) {
+        if (intent?.action == NotificationHelper.OPEN_UPDATE) {
+            // The dialog of the new version opens on its own once the check finds it.
+            intent.action = null
+            updateViewModel.check()
+            return
+        }
         if (intent != null && (intent.action == NotificationHelper.OPEN_PEOPLE ||
                 intent.action == NotificationHelper.OPEN_SCHEDULE)) {
             notificationDestination = intent.action

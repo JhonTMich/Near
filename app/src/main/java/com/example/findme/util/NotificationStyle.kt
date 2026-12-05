@@ -28,6 +28,7 @@ object NotificationStyle {
         Channel.Activities -> 0xFF2E7D3D.toInt()
         Channel.Statuses -> 0xFF3D6FB6.toInt()
         Channel.Requested -> 0xFF9A5A16.toInt()
+        Channel.Updates -> BRAND
     }
 
     /** Shown next to «Near» in the header: what this is at a glance. */
@@ -38,6 +39,7 @@ object NotificationStyle {
         Channel.Activities -> "Actividad"
         Channel.Statuses -> "Estado"
         Channel.Requested -> "Aviso"
+        Channel.Updates -> "Actualización"
     }
 
     /** «3 mensajes», for the summary of a stack. */
@@ -49,6 +51,7 @@ object NotificationStyle {
             Channel.Activities -> "actividad" to "actividades"
             Channel.Statuses -> "cambio de estado" to "cambios de estado"
             Channel.Requested -> "aviso" to "avisos"
+            Channel.Updates -> "actualización" to "actualizaciones"
         }
         return "$n ${if (n == 1) one else many}"
     }
