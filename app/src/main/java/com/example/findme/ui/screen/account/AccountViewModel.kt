@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.findme.data.model.*
 import com.example.findme.data.repository.AccountRepository
+import com.example.findme.data.network.accountId
 import com.example.findme.domain.model.validateSchedule
 import com.example.findme.domain.model.conflictMessage
 import com.example.findme.domain.model.findScheduleConflict
@@ -109,6 +110,8 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     private val snapshotMutex = Mutex()
     private val scheduleSync = ScheduleSyncGuard()
     private var baselineOwner: String? = null
+    /** The account whose data was loaded after signing in; a token refresh of the same account loads nothing again. */
+    private var loadedOwner: String? = null
     private val messageNotifications = com.example.findme.domain.model.MessageNotificationTracker()
     private var knownStatuses = mutableMapOf<String, String>()
     private var allSchedules: List<ScheduleDto> = emptyList()
@@ -120,11 +123,12 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            repository.auth.sessionStatus.collect {
-                val user = repository.auth.currentUserOrNull()
+            repository.auth.sessionStatus.collect { status ->
                 // Initializing has no user yet; wait until the SDK finishes restoring its session.
-                if (it is io.github.jan.supabase.auth.status.SessionStatus.Initializing) return@collect
-                if (user == null) {
+                if (status is io.github.jan.supabase.auth.status.SessionStatus.Initializing) return@collect
+                val id = repository.auth.accountId()
+                if (id == null) {
+                    loadedOwner = null
                     PendingPasswordRecovery.clear(getApplication())
                     launch { runCatching { com.example.findme.places.AutoPlaces.register(getApplication(), null) } }
                     // Keep the resend countdowns: signing out does not let the server send sooner.
@@ -134,18 +138,29 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                     AccountCache.clear(getApplication())
                     forgetWrites()
                 }
-                else if (_state.value.profile?.id != user.id) {
+                else if (status is io.github.jan.supabase.auth.status.SessionStatus.RefreshFailure) {
+                    // Still signed in: the token could not be renewed yet (no network after waking up, a server
+                    // hiccup) and the SDK keeps retrying. Show the last sync meanwhile instead of the login screen.
+                    val recovering = PendingPasswordRecovery.isPending(getApplication(), id)
+                    _state.update { old -> old.copy(initializing = false, signedIn = true, syncIssue = true,
+                        passwordRecovery = old.passwordRecovery || recovering) }
+                    if (_state.value.profile?.id != id) restoreCache(id)
+                }
+                else if (loadedOwner != id) {
+                    loadedOwner = id
                     // A recovery link that was opened but never finished still demands the new password.
-                    val recovering = PendingPasswordRecovery.isPending(getApplication(), user.id)
+                    val recovering = PendingPasswordRecovery.isPending(getApplication(), id)
                     _state.update { old -> old.copy(initializing = false, signedIn = true,
                         passwordRecovery = old.passwordRecovery || recovering) }
                     // This device receives this account's pushes from now on.
                     launch { com.example.findme.push.PushTokens.register() }
-                    launch { loadAutoPlaces(user.id) }
+                    launch { loadAutoPlaces(id) }
                     // Show the last successful sync at once, then refresh it from the network.
-                    restoreCache(user.id)
+                    restoreCache(id)
                     refresh()
                 }
+                // The token was renewed after failing: catch up with what changed meanwhile.
+                else if (_state.value.syncIssue) refresh()
             }
         }
     }
@@ -153,9 +168,9 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             repository.auth.sessionStatus.collectLatest {
-                val id = repository.auth.currentUserOrNull()?.id ?: return@collectLatest
+                val id = repository.auth.accountId() ?: return@collectLatest
                 preferences.settings(id).collect { settings ->
-                    if (repository.auth.currentUserOrNull()?.id == id) _state.update { old -> old.copy(settings = settings) }
+                    if (repository.auth.accountId() == id) _state.update { old -> old.copy(settings = settings) }
                 }
             }
         }
@@ -414,7 +429,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun restoreCache(id: String) {
         val cached = try { AccountCache.load(getApplication(), id) } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null } ?: return
-        if (repository.auth.currentUserOrNull()?.id != id || _state.value.profile != null) return
+        if (repository.auth.accountId() != id || _state.value.profile != null) return
         val cutoff = Instant.now().minusSeconds(86400)
         val signals = cached.signals.filter { runCatching { Instant.parse(it.createdAt) > cutoff }.getOrDefault(false) }
         // Messages already seen before closing the app are not notified again.

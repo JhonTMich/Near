@@ -41,6 +41,9 @@ object WidgetStore {
         }
         NearWidgets.updateAll(context)
         GlanceWidgetWorker.enqueueBoundaryUpdate(context)
+        // Reminders, attendance and the late warning read this cache, also without a widget: keep it fresh
+        // in the background instead of only when Near is opened.
+        GlanceWidgetWorker.enqueuePeriodicUpdate(context)
         // The reminder before your next activity follows the schedule saved here.
         com.example.findme.reminders.ActivityReminders.reschedule(context)
         // And the warning when you have not reached an activity that already started.
@@ -63,8 +66,12 @@ object WidgetStore {
         val requestedAt = System.currentTimeMillis()
         val repo = AccountRepository()
         repo.auth.awaitInitialization()
-        val owner = repo.auth.currentUserOrNull()?.id
-        if (owner == null) { clear(context); return@coroutineScope }
+        // Only a real sign-out clears the cache. A token that could not be renewed yet (no network after
+        // waking up) keeps the session: wiping here also cancelled every reminder until Near was opened.
+        if (repo.auth.sessionStatus.value is io.github.jan.supabase.auth.status.SessionStatus.NotAuthenticated) {
+            clear(context); return@coroutineScope
+        }
+        val owner = repo.auth.currentUserOrNull()?.id ?: error("La sesión aún no se renovó")
         val profiles = async { repo.profiles() }
         val schedules = async { repo.accessibleSchedules() }
         val statuses = async { repo.accessibleStatuses() }

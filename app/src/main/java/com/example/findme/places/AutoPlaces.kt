@@ -15,6 +15,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.findme.data.local.AccountSettingsRepository
 import com.example.findme.data.local.dataStore
 import com.example.findme.data.network.SupabaseClientProvider
+import com.example.findme.data.network.accountId
+import com.example.findme.data.network.renewing
 import com.example.findme.data.repository.AccountRepository
 import com.example.findme.widget.GlanceWidgetWorker
 import com.example.findme.widget.WidgetStore
@@ -351,7 +353,7 @@ object AutoPlaces {
     internal suspend fun handle(context: Context, entering: Boolean, placeIds: List<String>) {
         val owner = WidgetStore.data(context)?.owner ?: SupabaseClientProvider.client.auth.let { auth ->
             auth.awaitInitialization()
-            auth.currentUserOrNull()?.id
+            auth.accountId()
         } ?: return
         val places = places(context, owner)
         val place = places.firstOrNull { it.id in placeIds } ?: return
@@ -369,6 +371,8 @@ object AutoPlaces {
     internal suspend fun sync(context: Context, owner: String) = syncMutex.withLock {
         val auth = SupabaseClientProvider.client.auth
         auth.awaitInitialization()
+        // Not renewed yet: throw so PlaceStatusWorker retries instead of dropping the place.
+        check(!auth.renewing) { "La sesión aún no se renovó" }
         if (auth.currentUserOrNull()?.id != owner) return@withLock
         moveLegacyStatus(context, owner)
         val inside = inside(context, owner)
@@ -394,7 +398,7 @@ object AutoPlaces {
     suspend fun reconcile(context: Context, locate: Boolean = false) {
         val auth = SupabaseClientProvider.client.auth
         auth.awaitInitialization()
-        val owner = auth.currentUserOrNull()?.id ?: return
+        val owner = auth.accountId() ?: return
         if (!refreshInside(context, owner, locate)) return
         // Persist the retry before attempting the network, including when the app is about to close.
         PlaceStatusWorker.enqueue(context, owner)

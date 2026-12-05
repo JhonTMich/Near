@@ -12,6 +12,7 @@ import androidx.work.workDataOf
 import com.example.findme.data.local.AccountSettingsRepository
 import com.example.findme.data.model.ActivityAttendance
 import com.example.findme.data.network.SupabaseClientProvider
+import com.example.findme.data.network.renewing
 import com.example.findme.data.repository.AccountRepository
 import com.example.findme.places.AutoPlaces
 import com.example.findme.widget.WidgetStore
@@ -89,6 +90,8 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Corou
         return try {
             val auth = SupabaseClientProvider.client.auth
             auth.awaitInitialization()
+            // The token is not renewed yet (no network): the mark is still this account's, try again later.
+            if (auth.renewing) return if (runAttemptCount < 5) Result.retry() else Result.failure()
             // Signed out or into another account since: the mark belonged to someone else.
             if (auth.currentUserOrNull()?.id != owner) return Result.success()
             AccountRepository().recordAttendance(id, date, ActivityAttendance.PRESENT, ActivityAttendance.AUTO)

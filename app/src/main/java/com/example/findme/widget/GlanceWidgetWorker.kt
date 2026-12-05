@@ -49,8 +49,10 @@ class GlanceWidgetWorker(private val context: Context, params: WorkerParameters)
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<GlanceWidgetWorker>(15, TimeUnit.MINUTES).build())
         }
-        fun enqueueRefresh(context: Context) {
-            WorkManager.getInstance(context).enqueueUniqueWork("WidgetManualRefresh", ExistingWorkPolicy.KEEP,
+        /** [latest] replaces a refresh already running, so a change announced by a push is never skipped. */
+        fun enqueueRefresh(context: Context, latest: Boolean = false) {
+            WorkManager.getInstance(context).enqueueUniqueWork("WidgetManualRefresh",
+                if (latest) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<GlanceWidgetWorker>().build())
         }
         suspend fun enqueueBoundaryUpdate(context: Context, fromBoundary: Boolean = false) {
