@@ -2072,11 +2072,13 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
             "Y si a los ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min de una presencial aún no llegas a su lugar.",
             state.settings.reminders) { actions.setReminders(it) }
         if (state.settings.reminders) {
-            Choices(com.example.findme.data.local.REMINDER_CHOICES, state.settings.reminderMinutes, actions::setReminderMinutes) { minutes ->
-                if (minutes >= 60) "${minutes / 60} h antes" else "$minutes min antes"
+            Text("Elige para cada tipo de actividad cuánto antes avisarte y si suena como alarma.",
+                color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+            com.example.findme.data.local.ReminderKind.entries.forEach { kind ->
+                KindReminderSettings(kind, state.settings.reminderFor(kind)) { actions.setKindReminder(kind, it) }
             }
             if (!exact && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                Text(if (state.settings.reminderAlarm)
+                Text(if (state.settings.anyAlarm)
                     "Sin alarmas exactas, Android puede retrasar la alarma o dejarla solo como notificación. Permítelas para que suene a tiempo."
                     else "Android puede retrasar el recordatorio unos minutos. Permite las alarmas exactas para que llegue a tiempo.",
                     color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2084,10 +2086,10 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
                     context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${context.packageName}")))
                 }
             }
-            HorizontalDivider(color = CardBorder)
-            AccountSettingsSwitch("Sonar como alarma", "Suena con un sonido de alarma y ocupa la pantalla hasta que la detengas o la pospongas.",
-                state.settings.reminderAlarm) { actions.setReminderAlarm(it) }
-            if (state.settings.reminderAlarm) ReminderAlarmSettings(state, actions, fullScreen)
+            if (state.settings.anyAlarm) {
+                HorizontalDivider(color = CardBorder)
+                ReminderAlarmSettings(state, actions, fullScreen)
+            }
         }
     }
     AutoPlacesPanel(state, actions)
@@ -2573,6 +2575,26 @@ private fun StatusLine(text: String, on: Boolean, problem: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(8.dp).background(color, CircleShape))
         Text(text, color = if (problem) color else TextSecondary, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** One kind of activity: how long before to remind of it (or not at all), and whether it rings as an alarm. */
+@Composable
+private fun KindReminderSettings(kind: com.example.findme.data.local.ReminderKind,
+                                 reminder: com.example.findme.data.local.KindReminder,
+                                 change: (com.example.findme.data.local.KindReminder) -> Unit) {
+    HorizontalDivider(color = CardBorder)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(kind.label, style = MaterialTheme.typography.titleSmall)
+        Choices(com.example.findme.data.local.KIND_REMINDER_CHOICES, reminder.minutes, { change(reminder.copy(minutes = it)) }) { minutes ->
+            when {
+                minutes == 0 -> "No avisar"
+                minutes >= 60 -> "${minutes / 60} h antes"
+                else -> "$minutes min antes"
+            }
+        }
+        if (reminder.minutes > 0) AccountSettingsSwitch("Sonar como alarma",
+            "Suena y ocupa la pantalla hasta que la detengas o la pospongas.", reminder.alarm) { change(reminder.copy(alarm = it)) }
     }
 }
 

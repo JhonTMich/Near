@@ -18,10 +18,12 @@ data class AccountSettings(
     val theme: AppTheme = AppTheme.Dark,
     /** A reminder before each of your own activities; off until the person turns it on. */
     val reminders: Boolean = false,
-    /** How long before the activity the reminder arrives: one of [REMINDER_CHOICES]. */
+    /** Formerly one lead time for every activity: now only the default of the kinds not configured yet. */
     val reminderMinutes: Int = REMINDER_CHOICES.first(),
-    /** The reminder rings as an alarm (loud, full screen, until stopped) instead of a notification. */
+    /** Formerly one switch for every activity: now only the default of the kinds not configured yet. */
     val reminderAlarm: Boolean = false,
+    /** What each kind of activity was set to; a kind missing here keeps [reminderMinutes] and [reminderAlarm]. */
+    val kindReminders: Map<ReminderKind, KindReminder> = emptyMap(),
     /** A system alarm sound chosen by the person; null follows Android's default alarm sound. */
     val alarmSound: String? = null,
     val alarmVibrate: Boolean = true,
@@ -33,9 +35,43 @@ data class AccountSettings(
     val attendance: Boolean = false,
     /** "yyyy-MM-dd" from which attendance counts, so the dates before turning it on are never missed. */
     val attendanceSince: String? = null
-)
+) {
+    /** How and when to remind of [kind]: a class on campus an hour before, a virtual one not at all. */
+    fun reminderFor(kind: ReminderKind): KindReminder = kindReminders[kind] ?: KindReminder(reminderMinutes, reminderAlarm)
+    /** True when some kind rings as an alarm, so the sound, vibration and snooze matter. */
+    val anyAlarm: Boolean get() = ReminderKind.entries.any { reminderFor(it).let { r -> r.minutes > 0 && r.alarm } }
+}
+
+/** [minutes] before the start, 0 for no reminder; [alarm] rings (loud, full screen) instead of notifying. */
+data class KindReminder(val minutes: Int, val alarm: Boolean)
+
+/**
+ * The kinds of activity that can each have their own reminder. Classes and work tell apart whether you
+ * have to travel (presencial) or not (virtual), since that is what changes how early you need the warning.
+ */
+enum class ReminderKind(val key: String, val label: String) {
+    UNIVERSITY_ONSITE("university_onsite", "Clases presenciales"),
+    UNIVERSITY_VIRTUAL("university_virtual", "Clases virtuales"),
+    WORK_ONSITE("work_onsite", "Trabajo presencial"),
+    WORK_VIRTUAL("work_virtual", "Trabajo remoto"),
+    FREE("free", "Tiempo libre");
+
+    companion object {
+        fun of(category: String?, modality: String?): ReminderKind {
+            val virtual = modality?.trim()?.lowercase() == "virtual"
+            return when (category?.trim()?.lowercase()) {
+                "work" -> if (virtual) WORK_VIRTUAL else WORK_ONSITE
+                "free", "meal" -> FREE
+                else -> if (virtual) UNIVERSITY_VIRTUAL else UNIVERSITY_ONSITE
+            }
+        }
+        fun of(schedule: com.example.findme.data.model.ScheduleDto) = of(schedule.category, schedule.modality)
+    }
+}
 
 val REMINDER_CHOICES = listOf(10, 30, 60)
+/** Lead times offered for each kind of activity; 0 turns that kind's reminder off. */
+val KIND_REMINDER_CHOICES = listOf(0, 10, 15, 30, 60, 120)
 val ALARM_SNOOZE_CHOICES = listOf(5, 10, 15)
 
 class AccountSettingsRepository(context: Context) {
@@ -45,6 +81,8 @@ class AccountSettingsRepository(context: Context) {
     private fun remindersKey(id: String) = booleanPreferencesKey("account_${id}_Reminders")
     private fun reminderMinutesKey(id: String) = intPreferencesKey("account_${id}_reminder_minutes")
     private fun alarmKey(id: String) = booleanPreferencesKey("account_${id}_reminder_alarm")
+    private fun kindMinutesKey(id: String, kind: ReminderKind) = intPreferencesKey("account_${id}_reminder_minutes_${kind.key}")
+    private fun kindAlarmKey(id: String, kind: ReminderKind) = booleanPreferencesKey("account_${id}_reminder_alarm_${kind.key}")
     private fun alarmSoundKey(id: String) = stringPreferencesKey("account_${id}_alarm_sound")
     private fun alarmVibrateKey(id: String) = booleanPreferencesKey("account_${id}_alarm_vibrate")
     private fun alarmSnoozeKey(id: String) = intPreferencesKey("account_${id}_alarm_snooze")
@@ -61,6 +99,10 @@ class AccountSettingsRepository(context: Context) {
         reminders = prefs[remindersKey(id)] ?: false,
         reminderMinutes = prefs[reminderMinutesKey(id)]?.takeIf { it in REMINDER_CHOICES } ?: REMINDER_CHOICES.first(),
         reminderAlarm = prefs[alarmKey(id)] ?: false,
+        kindReminders = ReminderKind.entries.mapNotNull { kind ->
+            val minutes = prefs[kindMinutesKey(id, kind)]?.takeIf { it in KIND_REMINDER_CHOICES } ?: return@mapNotNull null
+            kind to KindReminder(minutes, prefs[kindAlarmKey(id, kind)] ?: false)
+        }.toMap(),
         alarmSound = prefs[alarmSoundKey(id)]?.takeIf { it.isNotBlank() },
         alarmVibrate = prefs[alarmVibrateKey(id)] ?: true,
         alarmSnoozeMinutes = prefs[alarmSnoozeKey(id)]?.takeIf { it in ALARM_SNOOZE_CHOICES } ?: ALARM_SNOOZE_CHOICES.first(),
@@ -77,6 +119,13 @@ class AccountSettingsRepository(context: Context) {
         store.edit { it[reminderMinutesKey(id)] = minutes }
     }
     suspend fun setReminderAlarm(id: String, enabled: Boolean) { store.edit { it[alarmKey(id)] = enabled } }
+    suspend fun setKindReminder(id: String, kind: ReminderKind, reminder: KindReminder) {
+        require(reminder.minutes in KIND_REMINDER_CHOICES)
+        store.edit {
+            it[kindMinutesKey(id, kind)] = reminder.minutes
+            it[kindAlarmKey(id, kind)] = reminder.alarm
+        }
+    }
     /** [uri] null goes back to Android's default alarm sound. */
     suspend fun setAlarmSound(id: String, uri: String?) {
         store.edit { if (uri.isNullOrBlank()) it.remove(alarmSoundKey(id)) else it[alarmSoundKey(id)] = uri }

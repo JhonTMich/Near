@@ -543,20 +543,13 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
         }
     }
-    override fun setReminderMinutes(minutes: Int) {
+    override fun setKindReminder(kind: ReminderKind, reminder: KindReminder) {
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch {
-            preferences.setReminderMinutes(id, minutes)
-            com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
-        }
-    }
-    override fun setReminderAlarm(enabled: Boolean) {
-        val id = repository.auth.currentUserOrNull()?.id ?: return
-        viewModelScope.launch {
-            preferences.setReminderAlarm(id, enabled)
+            preferences.setKindReminder(id, kind, reminder)
             // An alarm is scheduled as a visible alarm clock, a notification as a plain exact alarm.
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
-            if (!enabled) com.example.findme.reminders.ReminderAlarm.cancel(getApplication())
+            if (!preferences.settings(id).first().anyAlarm) com.example.findme.reminders.ReminderAlarm.cancel(getApplication())
         }
     }
     override fun setAlarmSound(uri: String?) {

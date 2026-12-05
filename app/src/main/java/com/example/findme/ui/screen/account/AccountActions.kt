@@ -24,8 +24,8 @@ interface AccountActions {
     fun setAlert(alert: AccountAlert, enabled: Boolean) {}
     fun setTheme(theme: AppTheme) {}
     fun setReminders(enabled: Boolean) {}
-    fun setReminderMinutes(minutes: Int) {}
-    fun setReminderAlarm(enabled: Boolean) {}
+    /** How early, and whether as a notification or an alarm, to remind of one kind of activity. */
+    fun setKindReminder(kind: com.example.findme.data.local.ReminderKind, reminder: com.example.findme.data.local.KindReminder) {}
     /** A system sound picked with Android's sound picker; null goes back to the default alarm. */
     fun setAlarmSound(uri: String?) {}
     fun setAlarmVibrate(enabled: Boolean) {}
