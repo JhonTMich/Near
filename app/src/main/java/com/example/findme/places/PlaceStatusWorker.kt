@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.findme.data.network.SupabaseClientProvider
+import com.example.findme.data.network.renewing
 import io.github.jan.supabase.auth.auth
 import java.util.concurrent.TimeUnit
 
@@ -27,6 +28,8 @@ class PlaceStatusWorker(context: Context, params: WorkerParameters) : CoroutineW
         return try {
             val auth = SupabaseClientProvider.client.auth
             auth.awaitInitialization()
+            // Signed in but the token is not renewed yet: the transition is still pending, not someone else's.
+            if (auth.renewing) return if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
             // Signed out or into another account since: the transition belonged to someone else.
             if (auth.currentUserOrNull()?.id != owner) return Result.success()
             if (inputData.getBoolean(CHECK_LOCATION, false)) {
