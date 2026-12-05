@@ -13,6 +13,7 @@ import com.example.findme.util.NotificationStyle.near
 object NotificationHelper {
     const val OPEN_PEOPLE = "com.example.findme.OPEN_PEOPLE"
     const val OPEN_SCHEDULE = "com.example.findme.OPEN_SCHEDULE"
+    const val OPEN_UPDATE = "com.example.findme.OPEN_UPDATE"
 
     /** One Android channel per kind, so each can also be silenced from the system settings. */
     enum class Channel(val id: String, val title: String, val description: String) {
@@ -21,7 +22,8 @@ object NotificationHelper {
         Messages("findme_messages", "Mensajes de tu gente", "Mensajes rápidos, propuestas de planes y solicitudes de sincronización."),
         Reminders("near_reminders", "Recordatorios de tus actividades", "Un aviso antes de que empiece cada actividad de tu horario y si aún no llegas a una presencial."),
         Requested("near_requested", "Avisos que pediste", "Cuando alguien queda libre o responde a tu plan o solicitud de sincronización."),
-        Alarms("near_alarms", "Alarmas de tus actividades", "La alarma que suena antes de una actividad cuando eliges el modo alarma.")
+        Alarms("near_alarms", "Alarmas de tus actividades", "La alarma que suena antes de una actividad cuando eliges el modo alarma."),
+        Updates("near_updates", "Actualizaciones de Near", "Cuando hay una nueva versión de Near lista para instalar.")
     }
 
     fun createNotificationChannel(context: Context) {
@@ -71,7 +73,11 @@ object NotificationHelper {
 
     fun show(context: Context, channel: Channel, id: Int, title: String, text: String, reply: Reply? = null, alertAgain: Boolean = false) {
         createNotificationChannel(context)
-        val target = open(context, if (channel == Channel.Reminders) OPEN_SCHEDULE else OPEN_PEOPLE)
+        val target = open(context, when (channel) {
+            Channel.Reminders -> OPEN_SCHEDULE
+            Channel.Updates -> OPEN_UPDATE
+            else -> OPEN_PEOPLE
+        })
         val notification = NotificationCompat.Builder(context, channel.id)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
             // A message that can be answered reads like a chat, with who sent it; the rest as plain text.
