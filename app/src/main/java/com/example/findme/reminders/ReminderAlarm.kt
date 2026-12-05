@@ -311,9 +311,12 @@ class ReminderSnoozeReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext
-                val owner = WidgetStore.data(app)?.owner ?: return@launch
-                val settings = AccountSettingsRepository(app).settings(owner).first()
-                if (!settings.reminders || !settings.reminderAlarm) return@launch
+                val data = WidgetStore.data(app) ?: return@launch
+                val settings = AccountSettingsRepository(app).settings(data.owner).first()
+                // Still an alarm for this kind of activity? A test ring or a removed activity follows any alarm.
+                val kind = data.schedules.firstOrNull { it.id == ringing.id }?.let { com.example.findme.data.local.ReminderKind.of(it) }
+                val alarm = kind?.let { settings.reminderFor(it).let { r -> r.minutes > 0 && r.alarm } } ?: settings.anyAlarm
+                if (!settings.reminders || !alarm) return@launch
                 val fresh = ReminderAlarm.Ringing.of(ringing.id, ringing.title, ringing.body, ringing.startsAt, settings)
                 if (!ReminderAlarm.ring(app, fresh)) NotificationHelper.show(app, NotificationHelper.Channel.Reminders,
                     "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body)

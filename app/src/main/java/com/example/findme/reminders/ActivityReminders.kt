@@ -6,7 +6,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.example.findme.data.local.AccountSettings
 import com.example.findme.data.local.AccountSettingsRepository
+import com.example.findme.data.local.ReminderKind
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.domain.model.formatScheduleTime
 import com.example.findme.domain.model.nextOccurrence
@@ -27,18 +29,31 @@ import java.time.ZonedDateTime
  * cache and the account settings, so it works with Near closed and without network.
  */
 object ActivityReminders {
-    data class Next(val schedule: ScheduleDto, val start: ZonedDateTime, val remindAt: ZonedDateTime)
+    data class Next(val schedule: ScheduleDto, val start: ZonedDateTime, val remindAt: ZonedDateTime) {
+        val minutes: Int get() = java.time.Duration.between(remindAt, start).toMinutes().toInt()
+    }
 
     /** The earliest reminder still ahead of [now]: each activity [minutes] before its next weekly start. */
-    fun next(schedules: List<ScheduleDto>, zone: ZoneId, now: ZonedDateTime, minutes: Int): Next? {
-        val earliestStart = now.withZoneSameInstant(zone).plusMinutes(minutes.toLong())
+    fun next(schedules: List<ScheduleDto>, zone: ZoneId, now: ZonedDateTime, minutes: Int): Next? =
+        next(schedules, zone, now) { minutes }
+
+    /**
+     * The earliest reminder still ahead of [now], each activity [minutesFor] it before its next start.
+     * An activity whose kind has no reminder (0 minutes) is skipped.
+     */
+    fun next(schedules: List<ScheduleDto>, zone: ZoneId, now: ZonedDateTime, minutesFor: (ScheduleDto) -> Int): Next? {
+        val local = now.withZoneSameInstant(zone)
         return schedules.mapNotNull { schedule ->
-            schedule.nextOccurrence(earliestStart)?.let { occurrence ->
+            val minutes = minutesFor(schedule).takeIf { it > 0 } ?: return@mapNotNull null
+            schedule.nextOccurrence(local.plusMinutes(minutes.toLong()))?.let { occurrence ->
                 val start = occurrence.window.start
                 Next(occurrence.schedule, start, start.minusMinutes(minutes.toLong()))
             }
         }.minByOrNull { it.remindAt.toInstant() }
     }
+
+    /** Each activity's lead time from the reminder chosen for its kind. */
+    fun minutesFor(settings: AccountSettings): (ScheduleDto) -> Int = { settings.reminderFor(ReminderKind.of(it)).minutes }
 
     fun text(next: Next, minutes: Int): Pair<String, String> {
         val lead = if (minutes >= 60) "${minutes / 60} h" else "$minutes min"
@@ -68,10 +83,10 @@ object ActivityReminders {
         val zone = data.profiles.find { it.id == data.owner }?.timezone
             ?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
         val own = data.schedules.filter { it.userId == data.owner }
-        val next = next(own, zone, ZonedDateTime.now(zone), settings.reminderMinutes) ?: return
+        val next = next(own, zone, ZonedDateTime.now(zone), minutesFor(settings)) ?: return
         val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         scheduleAlarm(context, alarms, next.remindAt.toInstant().toEpochMilli(), intent(context),
-            clock = settings.reminderAlarm)
+            clock = settings.reminderFor(ReminderKind.of(next.schedule)).alarm)
     }
 
     /**
@@ -99,16 +114,15 @@ object ActivityReminders {
             val settings = AccountSettingsRepository(context).settings(data.owner).first()
             val zone = data.profiles.find { it.id == data.owner }?.timezone
                 ?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
-            val minutes = settings.reminderMinutes
             // Inexact alarms may run a little late: accept a reminder that became due in the last 15 minutes.
             val due = next(data.schedules.filter { it.userId == data.owner }, zone,
-                ZonedDateTime.now(zone).minusMinutes(15), minutes)
+                ZonedDateTime.now(zone).minusMinutes(15), minutesFor(settings))
             if (settings.reminders && due != null && !due.remindAt.toInstant().isAfter(Instant.now().plusSeconds(60))
                 && due.start.toInstant().isAfter(Instant.now())) {
-                val (title, body) = text(due, minutes)
+                val (title, body) = text(due, due.minutes)
                 val ringing = ReminderAlarm.Ringing.of(due.schedule.id, title, body, due.start.toInstant().toEpochMilli(), settings)
                 // Without the exact alarm Android may refuse the alarm from the background: the notification remains.
-                if (!settings.reminderAlarm || !ReminderAlarm.ring(context, ringing))
+                if (!settings.reminderFor(ReminderKind.of(due.schedule)).alarm || !ReminderAlarm.ring(context, ringing))
                     NotificationHelper.show(context, NotificationHelper.Channel.Reminders,
                         "reminder:${due.schedule.id}".hashCode(), title, body)
             }
