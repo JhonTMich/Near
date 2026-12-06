@@ -4,7 +4,9 @@ package com.example.findme.ui.screen.account
 
 import android.app.NotificationManager
 import android.content.ClipData
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
@@ -1853,7 +1855,9 @@ private fun GroupEditor(existing: PersonGroup?, state: AccountState, actions: Ac
 @Composable
 private fun PlansPanel(state: AccountState, actions: AccountActions) {
     val own = state.profile?.id ?: return
+    val context = LocalContext.current
     var cancelling by remember { mutableStateOf<PlanProposal?>(null) }
+    var calendarErrorFor by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
     val plans = Plans.upcoming(state.plans, now).filter { it.status != "cancelled" }
     if (plans.isEmpty()) return
@@ -1884,6 +1888,16 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
                         }
                         plan.status == "accepted" -> {
                             StatusPill(if (received) "Aceptado · en tu horario" else "$other aceptó · en tu horario", BrandSky)
+                            val calendarIntent = remember(plan) { planCalendarIntent(plan) }
+                            if (calendarIntent != null) TextButton(onClick = {
+                                calendarErrorFor = null
+                                try {
+                                    context.startActivity(calendarIntent)
+                                } catch (_: ActivityNotFoundException) {
+                                    calendarErrorFor = plan.id
+                                }
+                            }) { Text("Añadir al calendario") }
+                            if (calendarErrorFor == plan.id) FormProblem("No hay una app de calendario disponible.")
                             if (Plans.canCancel(plan, own, now)) TextButton(onClick = { cancelling = plan }, enabled = !state.busy) {
                                 Text("Cancelar plan", color = MaterialTheme.colorScheme.error)
                             }
@@ -1895,6 +1909,17 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
         }
     }
     cancelling?.let { plan -> CancelPlanConfirmation(plan, { cancelling = null }, { actions.cancelPlan(plan.id); cancelling = null }) }
+}
+
+private fun planCalendarIntent(plan: PlanProposal): Intent? {
+    val start = runCatching { Instant.parse(plan.startsAt) }.getOrNull() ?: return null
+    val end = runCatching { Instant.parse(plan.endsAt) }.getOrNull() ?: return null
+    if (!end.isAfter(start)) return null
+    return Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+        .putExtra(CalendarContract.Events.TITLE, plan.title)
+        .putExtra(CalendarContract.Events.EVENT_LOCATION, plan.location)
+        .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.toEpochMilli())
+        .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.toEpochMilli())
 }
 
 @Composable
