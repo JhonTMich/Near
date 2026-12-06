@@ -17,6 +17,8 @@ begin
         raise invalid_parameter_value;
     end if;
 
+    perform pg_advisory_xact_lock(hashtext('findme:schedule:' || owner_id::text));
+
     for item in select * from jsonb_to_recordset(activities) as row_data(
         id uuid, day_of_week integer, start_time time, end_time time, title text,
         location text, category text, modality text, ends_next_day boolean,
@@ -24,22 +26,25 @@ begin
     ) loop
         if item.id is null or item.id = any(imported_ids) then raise invalid_parameter_value; end if;
 
-        insert into public.personal_schedule as target (
-            id, user_id, day_of_week, start_time, end_time, title, location,
-            category, modality, ends_next_day, one_off_date
-        ) values (
-            item.id, owner_id, item.day_of_week, item.start_time, item.end_time, item.title,
-            item.location, coalesce(item.category, 'university'), coalesce(item.modality, 'presencial'),
-            coalesce(item.ends_next_day, false), item.one_off_date
-        )
-        on conflict (id) do update set
-            day_of_week = excluded.day_of_week, start_time = excluded.start_time, end_time = excluded.end_time,
-            title = excluded.title, location = excluded.location, category = excluded.category,
-            modality = excluded.modality, ends_next_day = excluded.ends_next_day, one_off_date = excluded.one_off_date
-        where target.user_id = owner_id
+        -- An update must still work when the account is at its insert limit.
+        update public.personal_schedule as target set
+            day_of_week = item.day_of_week, start_time = item.start_time, end_time = item.end_time,
+            title = item.title, location = item.location, category = coalesce(item.category, 'university'),
+            modality = coalesce(item.modality, 'presencial'), ends_next_day = coalesce(item.ends_next_day, false),
+            one_off_date = item.one_off_date
+        where target.id = item.id and target.user_id = owner_id
         returning target.id into imported_id;
 
-        if not found then raise insufficient_privilege; end if;
+        if not found then
+            insert into public.personal_schedule (
+                id, user_id, day_of_week, start_time, end_time, title, location,
+                category, modality, ends_next_day, one_off_date
+            ) values (
+                item.id, owner_id, item.day_of_week, item.start_time, item.end_time, item.title,
+                item.location, coalesce(item.category, 'university'), coalesce(item.modality, 'presencial'),
+                coalesce(item.ends_next_day, false), item.one_off_date
+            ) returning id into imported_id;
+        end if;
         imported_ids := array_append(imported_ids, imported_id);
         if item.occurrence_exceptions is not null then
             if item.one_off_date is not null or jsonb_typeof(item.occurrence_exceptions) <> 'object' then
