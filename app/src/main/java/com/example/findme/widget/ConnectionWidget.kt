@@ -89,7 +89,7 @@ class ConnectionWidget : GlanceAppWidget() {
                     detail = state?.detail ?: if (data == null) "Inicia sesión para ver tu estado" else "Toca ⋮ para configurar",
                     next = state?.next ?: "Configura tu widget",
                     nextIsActivity = state != null,
-                    freshness = WidgetStore.freshnessLabel(data.syncedAt, prefs[WidgetStore.errorKey] != null,
+                    freshness = WidgetStore.freshnessLabel(data.remoteSyncedAt, prefs[WidgetStore.errorKey] != null,
                         now.toInstant(), ZoneId.systemDefault())))
             val openApp = actionStartActivity(Intent(context, MainActivity::class.java))
             val bold = FontWeight.Bold

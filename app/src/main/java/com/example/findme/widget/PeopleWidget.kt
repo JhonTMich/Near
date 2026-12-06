@@ -60,7 +60,7 @@ class PeopleWidget : GlanceAppWidget() {
             }
             val now = Instant.now()
             val rows = PeopleRows.build(data.owner, data.profiles, data.schedules, data.statuses, now)
-            val freshness = WidgetStore.freshnessLabel(data.syncedAt, prefs[WidgetStore.errorKey] != null, now, ZoneId.systemDefault())
+            val freshness = WidgetStore.freshnessLabel(data.remoteSyncedAt, prefs[WidgetStore.errorKey] != null, now, ZoneId.systemDefault())
             val fontScale = context.resources.configuration.fontScale
             val shown = rows.take(PeopleRows.capacity(size.height.value - 15f * fontScale, fontScale))
             val ink = Color(0xFF1F2A44)

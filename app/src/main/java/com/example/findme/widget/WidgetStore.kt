@@ -24,7 +24,8 @@ data class WidgetData(
     val profiles: List<AccountProfile>,
     val schedules: List<ScheduleDto>,
     val statuses: List<StatusOverrideDto>,
-    val syncedAt: Long = 0L
+    val syncedAt: Long = 0L,
+    val remoteSyncedAt: Long = 0L
 )
 
 object WidgetStore {
@@ -34,13 +35,18 @@ object WidgetStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     fun decode(value: String?): WidgetData? = value?.let { runCatching { json.decodeFromString<WidgetData>(it) }.getOrNull() }
 
-    suspend fun publish(context: Context, owner: String, profiles: List<AccountProfile>, schedules: List<ScheduleDto>, statuses: List<StatusOverrideDto>, requestedAt: Long = Long.MAX_VALUE, canPublish: () -> Boolean = { true }) {
+    suspend fun publish(context: Context, owner: String, profiles: List<AccountProfile>, schedules: List<ScheduleDto>,
+                        statuses: List<StatusOverrideDto>, requestedAt: Long = Long.MAX_VALUE,
+                        remoteSync: Boolean = true, canPublish: () -> Boolean = { true }) {
         context.dataStore.edit {
             if (!canPublish()) return@edit
             val cached = decode(it[cacheKey])
             if (cached?.owner == owner && cached.syncedAt > requestedAt) return@edit
-            it[cacheKey] = json.encodeToString(WidgetData.serializer(), WidgetData(owner, profiles, schedules, statuses, System.currentTimeMillis()))
-            it.remove(errorKey)
+            val now = System.currentTimeMillis()
+            val previousRemoteSync = cached?.takeIf { snapshot -> snapshot.owner == owner }?.remoteSyncedAt ?: 0L
+            val data = WidgetData(owner, profiles, schedules, statuses, now, if (remoteSync) now else previousRemoteSync)
+            it[cacheKey] = json.encodeToString(WidgetData.serializer(), data)
+            if (remoteSync) it.remove(errorKey)
         }
         NearWidgets.updateAll(context)
         GlanceWidgetWorker.enqueueBoundaryUpdate(context)

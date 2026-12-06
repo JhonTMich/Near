@@ -391,7 +391,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             // reminders, attendance), unless the last write is old enough for its sync time to matter.
             if (complete || previous != null) saveCurrentCache(onlyIfChanged = true)
             if (remoteSchedules != null && remoteStatuses != null && remoteConnections != null && remoteProfiles != null) {
-                publishWidgetSnapshot(onlyIfChanged = true)
+                publishWidgetSnapshot(remoteSync = true)
             }
             if (remoteSchedules != null && remoteStatuses != null && remotePreferences != null) updateStatusNotifications()
         }
@@ -480,17 +480,17 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun publishWidgetSnapshot(onlyIfChanged: Boolean = false) {
+    private suspend fun publishWidgetSnapshot(remoteSync: Boolean = false) {
         val profile = _state.value.profile ?: return
         if (repository.auth.currentUserOrNull()?.id != profile.id) return
         val profiles = _state.value.profiles.filterNot { it.id == profile.id } + profile
         val content = Triple(profiles, allSchedules, allStatuses)
-        if (onlyIfChanged && widgetWrites.unchanged(content)) return
+        if (remoteSync && widgetWrites.unchanged(content)) return
         try {
-            com.example.findme.widget.WidgetStore.publish(getApplication(), profile.id, profiles, allSchedules, allStatuses) {
+            com.example.findme.widget.WidgetStore.publish(getApplication(), profile.id, profiles, allSchedules, allStatuses, remoteSync = remoteSync) {
                 repository.auth.currentUserOrNull()?.id == profile.id
             }
-            widgetWrites.wrote(content)
+            if (remoteSync) widgetWrites.wrote(content)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { android.util.Log.w("AccountViewModel", "Widget update failed", error) }
     }
