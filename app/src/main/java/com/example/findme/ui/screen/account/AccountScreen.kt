@@ -2074,7 +2074,7 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         if (state.settings.reminders) {
             Text("Elige para cada tipo de actividad cuánto antes avisarte y si suena como alarma.",
                 color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-            com.example.findme.data.local.ReminderKind.entries.forEach { kind ->
+            com.example.findme.data.local.ReminderKind.configurable.forEach { kind ->
                 KindReminderSettings(kind, state.settings.reminderFor(kind)) { actions.setKindReminder(kind, it) }
             }
             if (!exact && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {

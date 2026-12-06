@@ -27,14 +27,14 @@ class ReminderAlarmTest {
 
     @Test fun alarmModeIsOptionalAndUsesTheSystemDefaults() {
         val settings = AccountSettings()
-        assertFalse(settings.reminderAlarm)
+        assertFalse(settings.anyAlarm)
         assertNull(settings.alarmSound)
         assertTrue(settings.alarmVibrate)
         assertEquals(ALARM_SNOOZE_CHOICES.first(), settings.alarmSnoozeMinutes)
     }
 
     @Test fun ringingCarriesTheChosenSoundVibrationAndSnooze() {
-        val settings = AccountSettings(reminderAlarm = true, alarmSound = "content://media/internal/audio/media/12",
+        val settings = AccountSettings(alarmSound = "content://media/internal/audio/media/12",
             alarmVibrate = false, alarmSnoozeMinutes = 10)
         val ringing = ReminderAlarm.Ringing.of("s1", "Prácticas empieza en 10 min", "A las 08:00", minutesLater(10), settings)
         assertEquals("content://media/internal/audio/media/12", ringing.sound)

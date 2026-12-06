@@ -549,6 +549,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             preferences.setKindReminder(id, kind, reminder)
             // An alarm is scheduled as a visible alarm clock, a notification as a plain exact alarm.
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
+            runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
             if (!preferences.settings(id).first().anyAlarm) com.example.findme.reminders.ReminderAlarm.cancel(getApplication())
         }
     }
