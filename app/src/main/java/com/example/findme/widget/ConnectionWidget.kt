@@ -88,7 +88,9 @@ class ConnectionWidget : GlanceAppWidget() {
                     title = state?.title ?: if (data == null) "Abre Near" else "Elige una persona",
                     detail = state?.detail ?: if (data == null) "Inicia sesión para ver tu estado" else "Toca ⋮ para configurar",
                     next = state?.next ?: "Configura tu widget",
-                    nextIsActivity = state != null))
+                    nextIsActivity = state != null,
+                    freshness = WidgetStore.freshnessLabel(data.remoteSyncedAt, prefs[WidgetStore.errorKey] != null,
+                        now.toInstant(), ZoneId.systemDefault())))
             val openApp = actionStartActivity(Intent(context, MainActivity::class.java))
             val bold = FontWeight.Bold
             val normal = FontWeight.Normal
@@ -114,6 +116,9 @@ class ConnectionWidget : GlanceAppWidget() {
                             Image(ImageProvider(R.drawable.widget_ic_more), "Configurar",
                                 GlanceModifier.size(layout.iconSize.dp).padding(layout.iconPadding.dp).clickable(actionStartActivity(config)),
                                 colorFilter = ColorFilter.tint(ColorProvider(palette.primary)))
+                        }
+                        layout.freshness?.let {
+                            Text(it, style = TextStyle(color = ColorProvider(palette.primary), fontSize = 11.sp), maxLines = 1)
                         }
                         Spacer(GlanceModifier.height(layout.headerGap.dp))
                         val label = layout.label

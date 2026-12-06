@@ -8,7 +8,6 @@ import com.example.findme.reminders.ActivityReminders
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -31,10 +30,11 @@ class ReminderKindTest {
         assertEquals(ReminderKind.UNIVERSITY_ONSITE, ReminderKind.of(null, null))
     }
 
-    @Test fun kindsNotConfiguredKeepTheFormerSingleSetting() {
-        val settings = AccountSettings(reminderMinutes = 30, reminderAlarm = true)
-        ReminderKind.entries.forEach { assertEquals(KindReminder(30, true), settings.reminderFor(it)) }
-        assertTrue(settings.anyAlarm)
+    @Test fun unconfiguredKindsAndFreeTimeNeverScheduleAReminder() {
+        val settings = AccountSettings(reminders = true, kindReminders = mapOf(ReminderKind.FREE to KindReminder(30, true)))
+        assertFalse(settings.anyAlarm)
+        val activities = listOf(schedule("rest", "09:00:00", "free"), schedule("class", "10:00:00"))
+        assertNull(ActivityReminders.next(activities, lima, now, ActivityReminders.minutesFor(settings)))
     }
 
     @Test fun onsiteClassAnHourBeforeAndVirtualClassNever() {

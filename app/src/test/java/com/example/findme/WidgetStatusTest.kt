@@ -2,6 +2,7 @@ package com.example.findme
 
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
+import com.example.findme.widget.WidgetStore
 import com.example.findme.widget.WidgetScene
 import com.example.findme.widget.sceneForSharedStatus
 import com.example.findme.widget.streetStatus
@@ -25,6 +26,15 @@ class WidgetStatusTest {
     @Test fun cachedScheduleChangesAtEndWithoutFetchingAgain() {
         assertEquals(WidgetScene.UNIVERSITY, widgetStatus("Yo", listOf(lesson), emptyList(), now).scene)
         assertEquals("Libre", widgetStatus("Yo", listOf(lesson), emptyList(), now.withHour(11)).title)
+    }
+
+    @Test fun freshnessUsesTheHomeScreenTimeZoneAndShowsFailedRefreshes() {
+        val zone = java.time.ZoneId.of("America/Lima")
+        val synced = java.time.Instant.parse("2026-12-05T23:00:00Z")
+        assertEquals("Actualizado 18:00", WidgetStore.freshnessLabel(synced.toEpochMilli(), false, synced, zone))
+        assertEquals("Actualizado 05/12 18:00",
+            WidgetStore.freshnessLabel(synced.toEpochMilli(), false, synced.plusSeconds(86_400), zone))
+        assertEquals("Sin actualizar", WidgetStore.freshnessLabel(synced.toEpochMilli(), true, synced, zone))
     }
 
     @Test fun manualStatusWinsUntilItsExactExpiry() {

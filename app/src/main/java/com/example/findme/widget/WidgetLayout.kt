@@ -12,7 +12,8 @@ data class WidgetTexts(
     val detail: String?,
     val next: String,
     /** False when [next] is a hint ("Configura tu widget") instead of an activity. */
-    val nextIsActivity: Boolean = true
+    val nextIsActivity: Boolean = true,
+    val freshness: String? = null
 )
 
 /**
@@ -36,6 +37,7 @@ data class WidgetLayout(
     val artHeight: Float,
     val headerSize: Float,
     val header: String,
+    val freshness: String?,
     /** Refresh and settings buttons, next to the header. */
     val iconSize: Float,
     val iconPadding: Float,
@@ -105,7 +107,7 @@ data class WidgetLayout(
             val iconSize = if (roomy) 28f else 24f
             val iconPadding = if (roomy) 5f else 4f
             val headerGap = 2f
-            val headerHeight = max(line(headerSize), iconSize)
+            val headerHeight = max(line(headerSize), iconSize) + if (texts.freshness != null) line(11f) else 0f
             val gap = if (roomy) 6f else 4f
             val cardPadding = if (roomy) 6f else 4f
             val calendarSize = if (roomy) 22f else 18f
@@ -194,7 +196,7 @@ data class WidgetLayout(
             return WidgetLayout(
                 roomy = roomy, paddingTop = paddingVertical, paddingBottom = paddingVertical, paddingStart = paddingStart,
                 columnWidth = columnWidth, artWidth = artWidth, artHeight = artHeight,
-                headerSize = headerSize, header = header, iconSize = iconSize, iconPadding = iconPadding, headerGap = headerGap,
+                headerSize = headerSize, header = header, freshness = texts.freshness, iconSize = iconSize, iconPadding = iconPadding, headerGap = headerGap,
                 chipSize = chipSize, label = label,
                 titleSize = choice.size, titleLines = choice.lines, title = title,
                 detailSize = detailSize, detailLines = usedDetailLines, detail = detail,

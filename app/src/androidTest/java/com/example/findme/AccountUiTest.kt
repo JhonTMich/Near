@@ -8,6 +8,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.findme.data.local.KindReminder
+import com.example.findme.data.local.ReminderKind
 import com.example.findme.data.model.*
 import com.example.findme.ui.screen.account.*
 import com.example.findme.ui.theme.NearTheme
@@ -88,6 +90,50 @@ class AccountUiTest {
         current.value = AccountState(initializing = false)
         compose.onNodeWithText("Qué bueno verte.").assertIsDisplayed()
         screenshot("brand-login", composeOnly = true)
+    }
+
+    @Test fun addsEditsAndRemovesAReminderFromTheSingleAlarmSection() {
+        val current = mutableStateOf(state)
+        val work = ReminderKind.WORK_VIRTUAL
+        compose.setContent {
+            NearTheme {
+                AccountContent(current.value, object : AccountActions {
+                    override fun setKindReminder(kind: ReminderKind, reminder: KindReminder) {
+                        val settings = current.value.settings
+                        val rules = if (reminder.minutes > 0) settings.kindReminders + (kind to reminder)
+                            else settings.kindReminders - kind
+                        current.value = current.value.copy(settings = settings.copy(reminders = true, kindReminders = rules))
+                    }
+                })
+            }
+        }
+
+        compose.onNodeWithText("Perfil").performClick()
+        compose.onNodeWithText("Alarmas y recordatorios").performScrollTo().performClick()
+        compose.onNodeWithText("Agregar alarma").performClick()
+        compose.onNodeWithText("Tiempo libre", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Trabajo").performClick()
+        compose.onNodeWithText("Remoto").performClick()
+        compose.onNodeWithText("30 min antes").performScrollTo().performClick()
+        compose.onNodeWithText("Notificación").performScrollTo().performClick()
+        compose.onNodeWithText("Guardar alarma").performScrollTo().performClick()
+        compose.onNodeWithText("Notificación · 30 min antes").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(mapOf(work to KindReminder(30, false)), current.value.settings.kindReminders) }
+
+        compose.onNodeWithText("Agregar alarma").performScrollTo().performClick()
+        compose.onNodeWithText("Trabajo").performClick()
+        compose.onNodeWithText("Remoto").performClick()
+        compose.onNodeWithText("Guardar alarma").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+
+        compose.onNodeWithText("Trabajo remoto").performScrollTo().performClick()
+        compose.onNodeWithText("Alarma", substring = false).performScrollTo().performClick()
+        compose.onNodeWithText("Guardar alarma").performClick()
+        compose.onNodeWithText("Alarma · 30 min antes").assertIsDisplayed()
+        compose.onNodeWithText("Trabajo remoto").performClick()
+        compose.onNodeWithText("Quitar alarma").performScrollTo().performClick()
+        compose.onNodeWithText("Trabajo remoto").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(current.value.settings.kindReminders.isEmpty()) }
     }
 
     @Test fun peopleDistinguishesPrivateEmptyAndStaleSchedules() {

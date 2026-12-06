@@ -25,20 +25,24 @@ class GlanceWidgetWorker(private val context: Context, params: WorkerParameters)
         NearWidgets.updateAll(context)
         // A failed fetch only marks the widget as stale. Retrying with backoff while offline would
         // wake the device repeatedly; the periodic run tries again in 15 minutes anyway.
+        val attemptedAt = System.currentTimeMillis()
         try {
             withTimeout(20_000) { WidgetStore.refresh(context) }
         } catch (_: TimeoutCancellationException) {
-            markStale()
+            markStale(attemptedAt)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
-            markStale()
+            markStale(attemptedAt)
         }
         enqueueBoundaryUpdate(context)
         return Result.success()
     }
 
-    private suspend fun markStale() {
-        context.dataStore.edit { it[WidgetStore.errorKey] = "offline" }
+    private suspend fun markStale(attemptedAt: Long) {
+        context.dataStore.edit {
+            val cached = WidgetStore.decode(it[WidgetStore.cacheKey])
+            if (cached != null && cached.remoteSyncedAt <= attemptedAt) it[WidgetStore.errorKey] = "offline"
+        }
         context.dataStore.edit { it[longPreferencesKey("widget_clock")] = System.currentTimeMillis() }
         NearWidgets.updateAll(context)
     }
