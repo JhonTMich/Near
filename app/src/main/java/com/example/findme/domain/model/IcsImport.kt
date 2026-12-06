@@ -4,6 +4,7 @@ import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.ScheduleException
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
