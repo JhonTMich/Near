@@ -14,6 +14,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Serializable
 data class WidgetData(
@@ -21,7 +24,7 @@ data class WidgetData(
     val profiles: List<AccountProfile>,
     val schedules: List<ScheduleDto>,
     val statuses: List<StatusOverrideDto>,
-    val syncedAt: Long = System.currentTimeMillis()
+    val syncedAt: Long = 0L
 )
 
 object WidgetStore {
@@ -36,7 +39,7 @@ object WidgetStore {
             if (!canPublish()) return@edit
             val cached = decode(it[cacheKey])
             if (cached?.owner == owner && cached.syncedAt > requestedAt) return@edit
-            it[cacheKey] = json.encodeToString(WidgetData.serializer(), WidgetData(owner, profiles, schedules, statuses))
+            it[cacheKey] = json.encodeToString(WidgetData.serializer(), WidgetData(owner, profiles, schedules, statuses, System.currentTimeMillis()))
             it.remove(errorKey)
         }
         NearWidgets.updateAll(context)
@@ -80,6 +83,13 @@ object WidgetStore {
         val overrides = statuses.await()
         // A request started before logout must never restore the previous account's data.
         if (repo.auth.currentUserOrNull()?.id == owner) publish(context, owner, people, activities, overrides, requestedAt) { repo.auth.currentUserOrNull()?.id == owner }
+    }
+
+    internal fun freshnessLabel(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String {
+        if (failed || syncedAt <= 0) return "Sin actualizar"
+        val lastSync = Instant.ofEpochMilli(syncedAt).atZone(zone)
+        val pattern = if (lastSync.toLocalDate() == now.atZone(zone).toLocalDate()) "HH:mm" else "dd/MM HH:mm"
+        return "Actualizado ${lastSync.format(DateTimeFormatter.ofPattern(pattern))}"
     }
 
     suspend fun select(context: Context, id: Int, owner: String, person: String) {
