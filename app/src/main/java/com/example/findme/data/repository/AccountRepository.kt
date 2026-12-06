@@ -212,6 +212,14 @@ class AccountRepository {
         }.decodeList<ScheduleDto>()
     }
 
+    suspend fun importSchedules(activities: List<ScheduleDto>): List<ScheduleDto> {
+        val ownerId = userId()
+        require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
+        return client.postgrest.rpc("import_personal_schedule", buildJsonObject {
+            put("activities", Json.encodeToJsonElement(activities))
+        }).decodeList<ScheduleDto>()
+    }
+
     suspend fun sharedSchedulesForAvailability(contactId: String): SharedSchedules? =
         client.postgrest.rpc("shared_schedules_for_availability", buildJsonObject {
             put("contact_id", contactId)
