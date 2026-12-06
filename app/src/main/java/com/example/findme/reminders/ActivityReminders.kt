@@ -63,6 +63,25 @@ object ActivityReminders {
         return title to body
     }
 
+    private const val TEST_OWNER = "near.alarm.testOwner"
+
+    internal fun upcoming(schedules: List<ScheduleDto>, now: ZonedDateTime, settings: AccountSettings): Next? =
+        if (settings.reminders) next(schedules, now.zone, now, minutesFor(settings)) else null
+
+    private fun testIntent(context: Context, owner: String? = null) = PendingIntent.getBroadcast(context, 7104,
+        Intent(context, ReminderReceiver::class.java).setAction(TEST_OWNER).putExtra(TEST_OWNER, owner),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    internal fun scheduleTest(context: Context, owner: String) {
+        val alarms = checkNotNull(context.getSystemService(AlarmManager::class.java))
+        scheduleAlarm(context, alarms, Instant.now().plusSeconds(60).toEpochMilli(),
+            testIntent(context, owner), clock = true)
+    }
+
+    internal fun cancelTest(context: Context) {
+        context.getSystemService(AlarmManager::class.java)?.cancel(testIntent(context))
+    }
+
     private fun intent(context: Context) = PendingIntent.getBroadcast(context, 7101,
         Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
@@ -83,7 +102,7 @@ object ActivityReminders {
         val zone = data.profiles.find { it.id == data.owner }?.timezone
             ?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
         val own = data.schedules.filter { it.userId == data.owner }
-        val next = next(own, zone, ZonedDateTime.now(zone), minutesFor(settings)) ?: return
+        val next = upcoming(own, ZonedDateTime.now(zone), settings) ?: return
         val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         scheduleAlarm(context, alarms, next.remindAt.toInstant().toEpochMilli(), intent(context),
             clock = settings.reminderFor(ReminderKind.of(next.schedule)).alarm)
@@ -120,14 +139,31 @@ object ActivityReminders {
             if (settings.reminders && due != null && !due.remindAt.toInstant().isAfter(Instant.now().plusSeconds(60))
                 && due.start.toInstant().isAfter(Instant.now())) {
                 val (title, body) = text(due, due.minutes)
-                val ringing = ReminderAlarm.Ringing.of(due.schedule.id, title, body, due.start.toInstant().toEpochMilli(), settings)
-                // Without the exact alarm Android may refuse the alarm from the background: the notification remains.
-                if (!settings.reminderFor(ReminderKind.of(due.schedule)).alarm || !ReminderAlarm.ring(context, ringing))
-                    NotificationHelper.show(context, NotificationHelper.Channel.Reminders,
-                        "reminder:${due.schedule.id}".hashCode(), title, body)
+                deliver(context, settings, due.schedule.id, title, body, due.start.toInstant().toEpochMilli(),
+                    settings.reminderFor(ReminderKind.of(due.schedule)).alarm)
             }
         }
         reschedule(context)
+    }
+
+    internal suspend fun onAlarm(context: Context, intent: Intent) {
+        if (intent.action != TEST_OWNER) {
+            fire(context)
+            return
+        }
+        val owner = intent.getStringExtra(TEST_OWNER) ?: return
+        if (WidgetStore.data(context)?.owner != owner) return
+        val settings = AccountSettingsRepository(context).settings(owner).first()
+        deliver(context, settings, "test", "Prueba de la alarma de Near",
+            "La alarma programada se recibió.", startsAt = 0L, alarm = true)
+    }
+
+    private fun deliver(context: Context, settings: AccountSettings, id: String, title: String,
+                        body: String, startsAt: Long, alarm: Boolean) {
+        val ringing = ReminderAlarm.Ringing.of(id, title, body, startsAt, settings)
+        if (!alarm || !ReminderAlarm.ring(context, ringing)) {
+            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, "reminder:$id".hashCode(), title, body)
+        }
     }
 }
 
@@ -135,7 +171,7 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            try { ActivityReminders.fire(context.applicationContext) } finally { pending.finish() }
+            try { ActivityReminders.onAlarm(context.applicationContext, intent) } finally { pending.finish() }
         }
     }
 }

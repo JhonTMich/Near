@@ -32,6 +32,7 @@ interface AccountActions {
     fun setAlarmSnoozeMinutes(minutes: Int) {}
     /** Rings the alarm now with the chosen sound, so the person can hear it before relying on it. */
     fun testAlarm() {}
+    fun scheduleAlarmTest() {}
     fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {}
     fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) {}
     /** Ends the activity in progress at the current minute, only for this date. */
