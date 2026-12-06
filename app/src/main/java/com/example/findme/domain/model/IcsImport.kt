@@ -26,7 +26,7 @@ data class IcsCandidate(
     val end: String,
     val endsNextDay: Boolean,
     val dates: List<IcsOccurrence> = emptyList(),
-    val excludedDays: Set<LocalDate> = emptySet()
+    val exceptions: Map<LocalDate, ScheduleException> = emptyMap()
 ) {
     val weekly: Boolean get() = days.isNotEmpty()
 
@@ -35,18 +35,27 @@ data class IcsCandidate(
         if (weekly) days.map { day ->
             ScheduleDto(idFor(day.toString()), dayOfWeek = day,
                 startTime = start, endTime = end, title = title, location = location, category = category,
-                endsNextDay = endsNextDay, occurrenceExceptions = excludedDays
-                    .filter { it.dayOfWeek.value == day }.associate { it.toString() to ScheduleException(cancelled = true) })
+                endsNextDay = endsNextDay, occurrenceExceptions = exceptions
+                    .filterKeys { it.dayOfWeek.value == day }.mapKeys { it.key.toString() })
         } else dates.ifEmpty { listOf(IcsOccurrence(requireNotNull(date), start, end, endsNextDay)) }.map { occurrence ->
-            ScheduleDto(idFor(occurrence.date.toString()), dayOfWeek = occurrence.date.dayOfWeek.value,
-                startTime = occurrence.start, endTime = occurrence.end, title = title, location = location,
+            ScheduleDto(idFor(occurrence.originalDate.toString()), dayOfWeek = occurrence.date.dayOfWeek.value,
+                startTime = occurrence.start, endTime = occurrence.end,
+                title = occurrence.title ?: title, location = occurrence.location ?: location,
                 category = category, endsNextDay = occurrence.endsNextDay, oneOffDate = occurrence.date.toString())
         }
 
     private fun idFor(key: String) = UUID.nameUUIDFromBytes("ics:$uid:$key".toByteArray(Charsets.UTF_8)).toString()
 }
 
-data class IcsOccurrence(val date: LocalDate, val start: String, val end: String, val endsNextDay: Boolean)
+data class IcsOccurrence(
+    val date: LocalDate,
+    val start: String,
+    val end: String,
+    val endsNextDay: Boolean,
+    val originalDate: LocalDate = date,
+    val title: String? = null,
+    val location: String? = null
+)
 
 data class IcsResult(val candidates: List<IcsCandidate>, val skipped: Int)
 
@@ -172,12 +181,28 @@ object IcsImport {
                 instant(property.copy(value = value), sourceStart.zone)?.toInstant() ?: return null
             }
         }.toMutableSet()
-        // A cancelled detached event is another way calendars express an exception.
+        val moved = mutableMapOf<Instant, IcsOccurrence>()
         for (override in overrides) {
-            if (override.none { it.name == "STATUS" && it.value.equals("CANCELLED", ignoreCase = true) }) return null
+            fun field(name: String) = override.firstOrNull { it.name == name }
             val original = override.first { it.name == "RECURRENCE-ID" }
             if ("RANGE" in original.params) return null
-            excluded += instant(original, sourceStart.zone)?.toInstant() ?: return null
+            val originalAt = instant(original, sourceStart.zone)?.toInstant() ?: return null
+            if (field("STATUS")?.value.equals("CANCELLED", ignoreCase = true)) {
+                excluded += originalAt
+                moved.remove(originalAt)
+                continue
+            }
+            val newStart = field("DTSTART")?.let { instant(it, sourceStart.zone) }?.withZoneSameInstant(zone) ?: return null
+            val newEnd = field("DTEND")?.let { instant(it, newStart.zone) }?.withZoneSameInstant(zone)
+                ?: newStart.plus(field("DURATION")?.let { duration(it.value) } ?: length)
+            val newLength = Duration.between(newStart, newEnd)
+            val overnight = newEnd.toLocalDate().isAfter(newStart.toLocalDate())
+            if (newLength <= Duration.ZERO || newLength > Duration.ofHours(24) ||
+                (overnight && newEnd.toLocalTime() > newStart.toLocalTime())) return null
+            moved[originalAt] = IcsOccurrence(newStart.toLocalDate(), newStart.toLocalTime().format(hour),
+                newEnd.toLocalTime().format(hour), overnight, originalAt.atZone(zone).toLocalDate(),
+                field("SUMMARY")?.let { text(it.value).ifBlank { title }.take(120) },
+                field("LOCATION")?.let { text(it.value).take(160) })
         }
 
         val count = rule["COUNT"]?.let { it.toIntOrNull()?.takeIf { count -> count > 0 } ?: return null }
@@ -188,34 +213,56 @@ object IcsImport {
         }
         if (count != null && until != null) return null
         val lastDate = today.plusDays(366)
+        val sourceDate = sourceStart.toLocalDate()
+        fun precedingOccurrences(day: LocalDate): Long {
+            val elapsed = java.time.temporal.ChronoUnit.DAYS.between(sourceDate, day)
+            return elapsed / 7 * sourceDays.size +
+                (0L until elapsed % 7).count { sourceDate.plusDays(it).dayOfWeek.value in sourceDays }
+        }
+        if (moved.keys.any { original ->
+                val local = original.atZone(sourceStart.zone)
+                local.isBefore(sourceStart) || local.dayOfWeek.value !in sourceDays ||
+                    local.toLocalTime() != sourceStart.toLocalTime() ||
+                    (until != null && original.isAfter(until)) ||
+                    (count != null && precedingOccurrences(local.toLocalDate()) >= count)
+            }) return null
+
         // Bounded series become dated activities so the final occurrence and DST are preserved.
         // A future start also needs explicit dates because Near's weekly activities start immediately.
         if (until != null || count != null || start.toLocalDate().isAfter(today.plusDays(6))) {
-            val sourceDate = sourceStart.toLocalDate()
             val firstDate = maxOf(sourceDate, today.minusDays(1))
-            val elapsed = java.time.temporal.ChronoUnit.DAYS.between(sourceDate, firstDate)
-            var ordinal = elapsed / 7 * sourceDays.size +
-                (0L until elapsed % 7).count { sourceDate.plusDays(it).dayOfWeek.value in sourceDays }
+            var ordinal = precedingOccurrences(firstDate)
             val occurrences = generateSequence(firstDate) { it.plusDays(1) }
                 .takeWhile { !it.isAfter(lastDate.plusDays(1)) }
                 .filter { it.dayOfWeek.value in sourceDays }
                 .map { it.atTime(sourceStart.toLocalTime()).atZone(sourceStart.zone) }
                 .takeWhile { (count == null || ordinal++ < count) && (until == null || !it.toInstant().isAfter(until)) }
-                .filterNot { it.toInstant() in excluded }
+                .filterNot { it.toInstant() in excluded || it.toInstant() in moved }
                 .map { occurrence ->
                     val local = occurrence.withZoneSameInstant(zone)
                     val finish = local.plus(length)
                     IcsOccurrence(local.toLocalDate(), local.toLocalTime().format(hour), finish.toLocalTime().format(hour),
                         finish.toLocalDate().isAfter(local.toLocalDate()))
                 }
-                .filter { it.date in today..lastDate }.toList()
+                .toList().plus(moved.values).filter { it.date in today..lastDate }
+                .sortedWith(compareBy(IcsOccurrence::date, IcsOccurrence::start))
             if (occurrences.isEmpty() || occurrences.size > MAX_ACTIVITIES) return null
             return IcsCandidate(uid, title, location, emptyList(), null, startText, endText, endsNextDay, occurrences)
         }
         val dayShift = java.time.temporal.ChronoUnit.DAYS.between(sourceStart.toLocalDate(), start.toLocalDate()).toInt()
         val days = sourceDays.map { Math.floorMod(it - 1 + dayShift, 7) + 1 }.sorted()
-        val exclusions = excluded.map { it.atZone(zone).toLocalDate() }.filter { it in today..lastDate }.toSet()
-        if (exclusions.groupingBy { it.dayOfWeek }.eachCount().values.any { it > 32 }) return null
-        return IcsCandidate(uid, title, location, days, null, startText, endText, endsNextDay, excludedDays = exclusions)
+        val exceptions = excluded.map { it.atZone(zone).toLocalDate() }
+            .filter { it in today..lastDate && it.dayOfWeek.value in days }
+            .associateWith { ScheduleException(cancelled = true) }.toMutableMap()
+        for (move in moved.values) {
+            if (move.originalDate !in today..lastDate && move.date !in today..lastDate) continue
+            if (move.originalDate !in today..lastDate || move.date !in today..lastDate ||
+                move.originalDate.dayOfWeek.value !in days ||
+                (move.title != null && move.title != title) || (move.location != null && move.location != location)) return null
+            exceptions[move.originalDate] = ScheduleException(date = move.date.toString(), startTime = move.start,
+                endTime = move.end, endsNextDay = move.endsNextDay)
+        }
+        if (exceptions.keys.groupingBy { it.dayOfWeek }.eachCount().values.any { it > 32 }) return null
+        return IcsCandidate(uid, title, location, days, null, startText, endText, endsNextDay, exceptions = exceptions)
     }
 }

@@ -6,6 +6,7 @@ declare
     owner_id uuid := auth.uid();
     item record;
     exception_key text;
+    exception_data jsonb;
     imported_id uuid;
     imported_ids uuid[] := '{}';
 begin
@@ -50,8 +51,14 @@ begin
             if item.one_off_date is not null or jsonb_typeof(item.occurrence_exceptions) <> 'object' then
                 raise invalid_parameter_value;
             end if;
-            for exception_key in select jsonb_object_keys(item.occurrence_exceptions) loop
-                perform public.change_schedule_occurrence(imported_id, exception_key::date, 'cancel');
+            for exception_key, exception_data in select key, value from jsonb_each(item.occurrence_exceptions) loop
+                if (exception_data->>'cancelled')::boolean is true then
+                    perform public.change_schedule_occurrence(imported_id, exception_key::date, 'cancel');
+                else
+                    perform public.change_schedule_occurrence(imported_id, exception_key::date, 'move',
+                        (exception_data->>'date')::date, (exception_data->>'start_time')::time,
+                        (exception_data->>'end_time')::time, coalesce((exception_data->>'ends_next_day')::boolean, false));
+                end if;
             end loop;
         end if;
     end loop;
