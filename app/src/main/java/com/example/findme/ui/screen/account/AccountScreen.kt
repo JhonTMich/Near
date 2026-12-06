@@ -1080,7 +1080,7 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
     Sheet(dismiss, "Importar ${result.candidates.size} eventos",
-        if (result.skipped > 0) "${result.skipped} eventos no se pueden importar: de todo el día, ya pasados o con otras repeticiones." else null,
+        if (result.skipped > 0) "${result.skipped} eventos omitidos por sus fechas, duración o reglas de repetición." else null,
         gesturesEnabled = false) {
         ScheduleChoice("Tipo de actividad", ActivityCategory.entries, ActivityCategory.fromKey(category), { category = it.key },
             leading = ActivityCategory.fromKey(category).icon) { it.label }
@@ -1091,8 +1091,11 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
                 Checkbox(checked, onCheckedChange = null)
                 Column(Modifier.weight(1f)) {
                     Text(event.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val whenText = if (event.weekly) event.days.joinToString(", ") { days[it - 1].take(3) } + " · cada semana"
-                        else event.date!!.longDate()
+                    val whenText = when {
+                        event.weekly -> event.days.joinToString(", ") { days[it - 1].take(3) } + " · cada semana"
+                        event.dates.isNotEmpty() -> "${event.dates.size} fechas · hasta el ${event.dates.last().date.longDate()}"
+                        else -> requireNotNull(event.date).longDate()
+                    }
                     Text("$whenText · ${formatScheduleTime(event.start)}–${formatScheduleTime(event.end)}",
                         color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }

@@ -22,11 +22,13 @@ class IcsImportTest {
             RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261220T000000Z
         """.trimIndent().replace("\n", "\r\n")), lima, today)
         val clase = result.candidates.single()
-        assertEquals(listOf(2, 4), clase.days)
+        assertTrue(clase.days.isEmpty())
         assertEquals("08:00", clase.start)
         assertEquals("10:00", clase.end)
         assertEquals("Aula 201, Pabellón B", clase.location)
-        assertEquals(2, clase.toSchedules("university").size)
+        val dates = clase.toSchedules("university").map { it.oneOffDate }
+        assertEquals(listOf("2026-11-24", "2026-11-26", "2026-12-01", "2026-12-03",
+            "2026-12-08", "2026-12-10", "2026-12-15", "2026-12-17"), dates)
         assertEquals(clase.toSchedules("university"), clase.toSchedules("university"))
     }
 
@@ -59,6 +61,25 @@ class IcsImportTest {
             "UID:g\r\nSUMMARY:Sigue\r\nDTSTART:20261201T100000\r\nDTEND:20261201T110000"), lima, today)
         assertEquals(listOf("Sigue"), result.candidates.map { it.title })
         assertEquals(6, result.skipped)
+    }
+
+    @Test fun countsExcludedDatesTowardTheSeriesLimit() {
+        val result = IcsImport.parse(calendar(
+            "UID:a\r\nDTSTART:20261123T090000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE:20261124T090000"
+        ), lima, today)
+        assertEquals(listOf("2026-11-23", "2026-11-25"),
+            result.candidates.single().toSchedules("university").map { it.oneOffDate })
+    }
+
+    @Test fun preservesCancellationForAnOpenSeries() {
+        val result = IcsImport.parse(calendar(
+            "UID:a\r\nDTSTART:20261123T090000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE:20261130T090000",
+            "UID:a\r\nRECURRENCE-ID:20261207T090000\r\nSTATUS:CANCELLED"
+        ), lima, today)
+        val row = result.candidates.single().toSchedules("university").single()
+        assertEquals(0, result.skipped)
+        assertEquals(setOf("2026-11-30", "2026-12-07"), row.occurrenceExceptions.keys)
+        assertTrue(row.occurrenceExceptions.values.all { it.cancelled })
     }
 
     @Test fun foldedLinesAreJoined() {
