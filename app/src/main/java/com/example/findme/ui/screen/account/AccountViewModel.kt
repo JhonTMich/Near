@@ -22,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -60,6 +61,7 @@ data class AccountState(
     val profile: AccountProfile? = null,
     val schedules: List<ScheduleDto> = emptyList(),
     val savedScheduleDraftId: String? = null,
+    val scheduleDrafts: List<ScheduleDraft> = emptyList(),
     val statuses: List<StatusOverrideDto> = emptyList(),
     val connections: List<PersonConnection> = emptyList(),
     val profiles: List<AccountProfile> = emptyList(),
@@ -169,9 +171,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.auth.sessionStatus.collectLatest {
                 val id = repository.auth.accountId() ?: return@collectLatest
-                preferences.settings(id).collect { settings ->
-                    if (repository.auth.accountId() == id) _state.update { old -> old.copy(settings = settings) }
-                }
+                preferences.settings(id).combine(ScheduleDraftStore.observe(getApplication(), id), ::Pair)
+                    .collect { (settings, drafts) ->
+                        if (repository.auth.accountId() == id) _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
+                    }
             }
         }
     }
@@ -616,6 +619,19 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         com.example.findme.widget.WidgetStore.clear(getApplication())
         forgetWrites()
     }
+    override fun saveScheduleDraft(draft: ScheduleDraft) = perform(failure = "No se pudo guardar el borrador.") {
+        val owner = repository.auth.accountId() ?: return@perform
+        ScheduleDraftStore.save(getApplication(), owner, draft)
+        if (repository.auth.accountId() == owner) {
+            _state.update { it.copy(savedScheduleDraftId = draft.id, notice = "Borrador guardado en este teléfono.") }
+        }
+    }
+
+    override fun discardScheduleDraft(id: String) = perform(failure = "No se pudo eliminar el borrador.") {
+        val owner = repository.auth.accountId() ?: return@perform
+        ScheduleDraftStore.remove(getApplication(), owner, id)
+    }
+
     override fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {
         perform {
             require(activities.isNotEmpty()) { "Elige al menos un día." }
@@ -655,6 +671,13 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 ) }
             } finally { scheduleSync.finishWrite() }
             snapshotMutex.withLock { saveCurrentCache() }
+            if (_state.value.scheduleDrafts.any { it.id == draftId }) {
+                try {
+                    ScheduleDraftStore.remove(getApplication(), ownerId, draftId)
+                } catch (_: java.io.IOException) {
+                    _state.update { it.copy(notice = "Actividad guardada. No se pudo quitar su borrador local.") }
+                }
+            }
             publishWidgetSnapshot()
         }
     }
@@ -1043,6 +1066,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     override fun deleteAccount(password: String) = perform {
         val owner = repository.userId()
         repository.deleteAccount(password)
+        ScheduleDraftStore.clear(getApplication(), owner)
         forgetAutoPlaces(owner)
         _state.value = AccountState(initializing = false, notice = "Tu cuenta y tus datos se eliminaron.")
         com.example.findme.widget.WidgetStore.clear(getApplication())
