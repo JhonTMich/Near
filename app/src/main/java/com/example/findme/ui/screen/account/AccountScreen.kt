@@ -2376,6 +2376,7 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
     }
     SettingsRow(Icons.Default.PlayArrow, "Escuchar el sonido", chevron = false) { actions.testAlarm() }
     SettingsRow(Icons.Default.Alarm, "Probar en un minuto", chevron = false) { actions.scheduleAlarmTest() }
+    state.alarmTestMessage?.let { Text(it, color = TextMuted, style = MaterialTheme.typography.bodySmall) }
 }
 
 /**
