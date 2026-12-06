@@ -82,6 +82,20 @@ class IcsImportTest {
         assertTrue(row.occurrenceExceptions.values.all { it.cancelled })
     }
 
+    @Test fun movesAnOccurrenceWithoutAddingASecondCopy() {
+        val event = "UID:a\r\nDTSTART:20261123T090000\r\nRRULE:FREQ=WEEKLY"
+        val exception = "UID:a\r\nRECURRENCE-ID:20261130T090000\r\nDTSTART:20261201T140000"
+        val weekly = IcsImport.parse(calendar(event, exception), lima, today)
+            .candidates.single().toSchedules("university").single()
+        val change = requireNotNull(weekly.occurrenceExceptions["2026-11-30"])
+        assertEquals("2026-12-01", change.date)
+        assertEquals("14:00", change.startTime)
+
+        val finite = IcsImport.parse(calendar("$event;COUNT=2", exception), lima, today)
+            .candidates.single().toSchedules("university")
+        assertEquals(listOf("2026-11-23", "2026-12-01"), finite.map { it.oneOffDate })
+    }
+
     @Test fun foldedLinesAreJoined() {
         val result = IcsImport.parse(calendar("UID:x\r\nSUMMARY:Taller de\r\n  programación\r\nDTSTART:20261130T090000\r\nDTEND:20261130T100000"), lima, today)
         assertEquals("Taller de programación", result.candidates.single().title)
