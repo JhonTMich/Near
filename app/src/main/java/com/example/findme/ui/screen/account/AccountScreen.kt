@@ -7,12 +7,16 @@ import android.content.ClipData
 import android.content.Intent
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.findme.BuildConfig
 import com.example.findme.data.local.AccountAlert
 import com.example.findme.data.local.AppTheme
+import com.example.findme.data.local.KIND_REMINDER_CHOICES
+import com.example.findme.data.local.KindReminder
+import com.example.findme.data.local.ReminderKind
 import com.example.findme.ui.screen.UpdateState
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
@@ -2068,28 +2072,8 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         HorizontalDivider(color = CardBorder)
         AccountSettingsSwitch("Mensajes recibidos", "", state.settings.messages) { actions.setAlert(AccountAlert.Messages, it) }
         HorizontalDivider(color = CardBorder)
-        AccountSettingsSwitch("Antes de tus actividades",
-            "Y si a los ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min de una presencial aún no llegas a su lugar.",
-            state.settings.reminders) { actions.setReminders(it) }
-        if (state.settings.reminders) {
-            Text("Elige para cada tipo de actividad cuánto antes avisarte y si suena como alarma.",
-                color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-            com.example.findme.data.local.ReminderKind.entries.forEach { kind ->
-                KindReminderSettings(kind, state.settings.reminderFor(kind)) { actions.setKindReminder(kind, it) }
-            }
-            if (!exact && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                Text(if (state.settings.anyAlarm)
-                    "Sin alarmas exactas, Android puede retrasar la alarma o dejarla solo como notificación. Permítelas para que suene a tiempo."
-                    else "Android puede retrasar el recordatorio unos minutos. Permite las alarmas exactas para que llegue a tiempo.",
-                    color = TextMuted, style = MaterialTheme.typography.bodySmall)
-                SettingsRow(Icons.Default.Alarm, "Permitir alarmas exactas") {
-                    context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${context.packageName}")))
-                }
-            }
-            if (state.settings.anyAlarm) {
-                HorizontalDivider(color = CardBorder)
-                ReminderAlarmSettings(state, actions, fullScreen)
-            }
+        SettingsRow(Icons.Default.Alarm, "Alarmas y recordatorios") {
+            accountSheet = AccountSheet.Reminders
         }
     }
     AutoPlacesPanel(state, actions)
@@ -2153,11 +2137,135 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         AccountSheet.Profile -> EditProfileSheet(state, actions) { accountSheet = null }
         AccountSheet.Password -> ChangePasswordSheet(state, actions) { accountSheet = null }
         AccountSheet.Delete -> DeleteAccountSheet(state, actions) { accountSheet = null }
+        AccountSheet.Reminders -> ActivityRemindersSheet(state, actions, exact, fullScreen) { accountSheet = null }
         null -> Unit
     }
 }
 
-private enum class AccountSheet { Profile, Password, Delete }
+private enum class AccountSheet { Profile, Password, Delete, Reminders }
+
+@Composable
+private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions, exact: Boolean, fullScreen: Boolean,
+                                   dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val settings = state.settings
+    val configured = ReminderKind.configurable.filter { settings.reminderFor(it).minutes > 0 }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var editedKind by rememberSaveable { mutableStateOf<ReminderKind?>(null) }
+    fun closeEditor() { editing = false }
+
+    if (editing) {
+        ReminderEditor(editedKind, configured, editedKind?.let(settings::reminderFor), ::closeEditor) { kind, reminder ->
+            actions.setKindReminder(kind, reminder)
+            closeEditor()
+        }
+    } else {
+        Sheet(dismiss, "Alarmas y recordatorios") {
+            AccountSettingsSwitch("Activar avisos",
+                "También avisa si aún no llegas ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min después de que empiece una actividad presencial.",
+                settings.reminders, actions::setReminders)
+            if (configured.isNotEmpty()) {
+                Column {
+                    configured.forEach { kind ->
+                        val reminder = settings.reminderFor(kind)
+                        val delivery = if (reminder.alarm) "Alarma" else "Notificación"
+                        ListItem(
+                            supportingContent = { Text("$delivery · ${reminderLeadTime(reminder.minutes)}") },
+                            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) {
+                                editedKind = kind
+                                editing = true
+                            }
+                        ) { Text(kind.label) }
+                    }
+                }
+            }
+            if (configured.size < ReminderKind.configurable.size) {
+                OutlinedButton(onClick = {
+                    editedKind = null
+                    editing = true
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Agregar alarma")
+                }
+            }
+            if (settings.reminders && !exact && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                Text(if (settings.anyAlarm)
+                    "Android puede retrasar la alarma o mostrar solo una notificación."
+                    else "Android puede retrasar el recordatorio.",
+                    color = TextMuted, style = MaterialTheme.typography.bodySmall)
+                SettingsRow(Icons.Default.Alarm, "Permitir alarmas exactas") {
+                    context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        "package:${context.packageName}".toUri()))
+                }
+            }
+            if (settings.anyAlarm) {
+                HorizontalDivider(color = CardBorder)
+                ReminderAlarmSettings(state, actions, fullScreen)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderEditor(
+    editedKind: ReminderKind?,
+    configured: List<ReminderKind>,
+    current: KindReminder?,
+    dismiss: () -> Unit,
+    save: (ReminderKind, KindReminder) -> Unit
+) {
+    val workKinds = listOf(ReminderKind.WORK_ONSITE, ReminderKind.WORK_VIRTUAL)
+    val virtualKinds = listOf(ReminderKind.UNIVERSITY_VIRTUAL, ReminderKind.WORK_VIRTUAL)
+    val initial = editedKind ?: ReminderKind.configurable.firstOrNull { it !in configured }
+    var category by rememberSaveable { mutableStateOf(if (initial in workKinds) ActivityCategory.WORK else ActivityCategory.UNIVERSITY) }
+    var virtual by rememberSaveable { mutableStateOf(initial in virtualKinds) }
+    var minutes by rememberSaveable { mutableIntStateOf(current?.minutes ?: KIND_REMINDER_CHOICES.first { it > 0 }) }
+    var alarm by rememberSaveable { mutableStateOf(current?.alarm ?: true) }
+    val kind = editedKind ?: ReminderKind.of(category.key, if (virtual) "virtual" else "presencial")
+    val duplicate = editedKind == null && kind in configured
+
+    Sheet(dismiss, if (editedKind == null) "Nueva alarma" else "Editar alarma", description = editedKind?.label) {
+        if (editedKind == null) {
+            Text("Tipo de actividad", style = MaterialTheme.typography.titleSmall)
+            Choices(listOf(ActivityCategory.UNIVERSITY, ActivityCategory.WORK), category, { category = it }) {
+                if (it == ActivityCategory.WORK) "Trabajo" else "Clases"
+            }
+            Text("Modalidad", style = MaterialTheme.typography.titleSmall)
+            Choices(listOf(false, true), virtual, { virtual = it }) {
+                when {
+                    !it -> "Presencial"
+                    category == ActivityCategory.WORK -> "Remoto"
+                    else -> "Virtual"
+                }
+            }
+        }
+        Text("Anticipación", style = MaterialTheme.typography.titleSmall)
+        Choices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, { minutes = it }, ::reminderLeadTime)
+        Text("Forma de aviso", style = MaterialTheme.typography.titleSmall)
+        Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
+        if (duplicate) {
+            Text("Ya tienes un aviso para esta combinación.", color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Button(onClick = { save(kind, KindReminder(minutes, alarm)) }, enabled = !duplicate,
+            modifier = Modifier.fillMaxWidth()) {
+            Text("Guardar alarma")
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = dismiss) { Text("Cancelar") }
+            if (editedKind != null) {
+                TextButton(onClick = { save(editedKind, KindReminder(0, false)) }) {
+                    Text("Quitar alarma", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+private fun reminderLeadTime(minutes: Int) = if (minutes >= 60) "${minutes / 60} h antes" else "$minutes min antes"
 
 /** Sound, vibration and snooze of the alarm mode. The sounds are the phone's own, chosen with Android's picker. */
 @Composable
@@ -2193,7 +2301,7 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
         SettingsRow(Icons.Default.Fullscreen, "Permitir pantalla completa") {
             try {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                    android.net.Uri.parse("package:${context.packageName}")))
+                    "package:${context.packageName}".toUri()))
             } catch (_: android.content.ActivityNotFoundException) { }
         }
     }
@@ -2575,26 +2683,6 @@ private fun StatusLine(text: String, on: Boolean, problem: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(8.dp).background(color, CircleShape))
         Text(text, color = if (problem) color else TextSecondary, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-/** One kind of activity: how long before to remind of it (or not at all), and whether it rings as an alarm. */
-@Composable
-private fun KindReminderSettings(kind: com.example.findme.data.local.ReminderKind,
-                                 reminder: com.example.findme.data.local.KindReminder,
-                                 change: (com.example.findme.data.local.KindReminder) -> Unit) {
-    HorizontalDivider(color = CardBorder)
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(kind.label, style = MaterialTheme.typography.titleSmall)
-        Choices(com.example.findme.data.local.KIND_REMINDER_CHOICES, reminder.minutes, { change(reminder.copy(minutes = it)) }) { minutes ->
-            when {
-                minutes == 0 -> "No avisar"
-                minutes >= 60 -> "${minutes / 60} h antes"
-                else -> "$minutes min antes"
-            }
-        }
-        if (reminder.minutes > 0) AccountSettingsSwitch("Sonar como alarma",
-            "Suena y ocupa la pantalla hasta que la detengas o la pospongas.", reminder.alarm) { change(reminder.copy(alarm = it)) }
     }
 }
 
