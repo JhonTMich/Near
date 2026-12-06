@@ -41,6 +41,7 @@ import java.time.ZonedDateTime
 data class AccountState(
     val settings: AccountSettings = AccountSettings(),
     val lastSync: Instant? = null,
+    val alarmTestMessage: String? = null,
     val syncIssue: Boolean = false,
     val peopleRevision: Int = 0,
     val scheduleRevision: Int = 0,
@@ -568,12 +569,14 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     override fun scheduleAlarmTest() {
         val owner = repository.auth.currentUserOrNull()?.id ?: return
         val app = getApplication<android.app.Application>()
-        try {
-            com.example.findme.reminders.ActivityReminders.scheduleTest(app, owner)
-            _state.update { it.copy(notice = "Prueba programada para dentro de un minuto. Ya puedes bloquear el teléfono.", error = null) }
+        val message = try {
+            if (com.example.findme.reminders.ActivityReminders.scheduleTest(app, owner))
+                "Prueba programada para dentro de un minuto. Ya puedes bloquear el teléfono."
+            else "Prueba programada. Android puede retrasarla porque las alarmas exactas están desactivadas."
         } catch (_: RuntimeException) {
-            _state.update { it.copy(error = "Android no pudo programar la prueba.", notice = null) }
+            "Android no pudo programar la prueba."
         }
+        _state.update { it.copy(alarmTestMessage = message) }
     }
 
     override fun testAlarm() {

@@ -72,9 +72,9 @@ object ActivityReminders {
         Intent(context, ReminderReceiver::class.java).setAction(TEST_OWNER).putExtra(TEST_OWNER, owner),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    internal fun scheduleTest(context: Context, owner: String) {
+    internal fun scheduleTest(context: Context, owner: String): Boolean {
         val alarms = checkNotNull(context.getSystemService(AlarmManager::class.java))
-        scheduleAlarm(context, alarms, Instant.now().plusSeconds(60).toEpochMilli(),
+        return scheduleAlarm(context, alarms, Instant.now().plusSeconds(60).toEpochMilli(),
             testIntent(context, owner), clock = true)
     }
 
@@ -112,18 +112,19 @@ object ActivityReminders {
      * Exact when Android allows it, otherwise as close as Doze permits. A [clock] alarm is a user-visible
      * alarm clock: Android shows it in the status bar and never delays it.
      */
-    internal fun scheduleAlarm(context: Context, alarms: AlarmManager, at: Long, operation: PendingIntent, clock: Boolean) {
+    internal fun scheduleAlarm(context: Context, alarms: AlarmManager, at: Long, operation: PendingIntent, clock: Boolean): Boolean {
         if (exactAllowed(context)) {
             try {
                 if (clock) alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at,
                     NotificationHelper.openSchedule(context)), operation)
                 else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
-                return
+                return true
             } catch (_: SecurityException) {
                 // Android may revoke exact alarm access between the check and scheduling.
             }
         }
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
+        return false
     }
 
     /** Fired by the alarm: shows the reminder that is due now, if it still is, then schedules the next. */
@@ -152,7 +153,6 @@ object ActivityReminders {
             return
         }
         val owner = intent.getStringExtra(TEST_OWNER) ?: return
-        if (WidgetStore.data(context)?.owner != owner) return
         val settings = AccountSettingsRepository(context).settings(owner).first()
         deliver(context, settings, "test", "Prueba de la alarma de Near",
             "La alarma programada se recibió.", startsAt = 0L, alarm = true)
