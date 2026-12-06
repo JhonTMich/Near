@@ -2186,6 +2186,18 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
         }
     } else {
         Sheet(dismiss, "Alarmas y recordatorios") {
+            val now = profileClock(state.profile?.zone() ?: ZoneId.systemDefault())
+            val upcoming = com.example.findme.reminders.ActivityReminders.upcoming(state.schedules, now, settings)
+            if (upcoming != null) {
+                val time = upcoming.remindAt.format(DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.ROOT))
+                val alarm = settings.reminderFor(ReminderKind.of(upcoming.schedule)).alarm
+                Text("Próximo aviso: $time · ${upcoming.schedule.title}",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(if (alarm) "Alarma" else "Notificación", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+            } else if (settings.reminders) {
+                Text("No hay actividades próximas con avisos configurados.", color = TextMuted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
             AccountSettingsSwitch("Activar avisos",
                 "También avisa si aún no llegas ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min después de que empiece una actividad presencial.",
                 settings.reminders, actions::setReminders)
@@ -2330,7 +2342,8 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
             } catch (_: android.content.ActivityNotFoundException) { }
         }
     }
-    SettingsRow(Icons.Default.PlayArrow, "Probar la alarma", chevron = false) { actions.testAlarm() }
+    SettingsRow(Icons.Default.PlayArrow, "Escuchar el sonido", chevron = false) { actions.testAlarm() }
+    SettingsRow(Icons.Default.Alarm, "Probar en un minuto", chevron = false) { actions.scheduleAlarmTest() }
 }
 
 /**

@@ -565,6 +565,17 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch { preferences.setAlarmSnoozeMinutes(id, minutes) }
     }
+    override fun scheduleAlarmTest() {
+        val owner = repository.auth.currentUserOrNull()?.id ?: return
+        val app = getApplication<android.app.Application>()
+        try {
+            com.example.findme.reminders.ActivityReminders.scheduleTest(app, owner)
+            _state.update { it.copy(notice = "Prueba programada para dentro de un minuto. Ya puedes bloquear el teléfono.", error = null) }
+        } catch (_: RuntimeException) {
+            _state.update { it.copy(error = "Android no pudo programar la prueba.", notice = null) }
+        }
+    }
+
     override fun testAlarm() {
         val app = getApplication<android.app.Application>()
         val ringing = com.example.findme.reminders.ReminderAlarm.Ringing.of("test", "Así sonará tu alarma",
