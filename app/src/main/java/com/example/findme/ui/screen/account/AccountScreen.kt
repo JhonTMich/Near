@@ -815,6 +815,7 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
 private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
+    var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -963,6 +964,19 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         Spacer(Modifier.width(8.dp))
         Text("Añadir actividad")
     }
+    if (state.scheduleDrafts.isNotEmpty()) Panel {
+        SectionHeading(Icons.Default.Edit, "Borradores en este teléfono")
+        state.scheduleDrafts.forEach { draft ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { openDraftId = draft.id }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                    Text(draft.activities.first().title.ifBlank { "Actividad sin título" })
+                }
+                TextButton(onClick = { actions.discardScheduleDraft(draft.id) }, enabled = !state.busy) {
+                    Text("Descartar")
+                }
+            }
+        }
+    }
     SchedulePausesPanel(state, today, onAdd = { pausing = true }, onDelete = { pendingPauseDelete = it })
     CalendarImportPanel(state, actions, zone, today)
     oneOff?.let { (id, original) ->
@@ -974,6 +988,10 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     pendingPauseDelete?.let { paused -> Confirm("¿Quitar la pausa «${paused.title}»?", "Tu horario semanal volverá a aplicarse del ${paused.rangeLabel()}.",
         { pendingPauseDelete = null }, { actions.deletePause(paused.id); pendingPauseDelete = null }) }
     if (showEditor) ScheduleEditor(editing, day, date, today, state, actions) { showEditor = false }
+    state.scheduleDrafts.firstOrNull { it.id == openDraftId }?.let { draft ->
+        val original = state.schedules.find { it.id == draft.editingId }
+        ScheduleEditor(original, day, date, today, state, actions, draft) { openDraftId = null }
+    }
     pendingDelete?.let { schedule ->
         val owner = state.profile?.id.orEmpty()
         val sharedPlan = Plans.forActivity(state.plans, schedule.id, owner)
@@ -1256,22 +1274,26 @@ private fun ScheduleOccurrenceEditor(
 
 @Composable
 private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate: LocalDate, today: LocalDate,
-    state: AccountState, actions: AccountActions, dismiss: () -> Unit) {
-    val draftId = rememberSaveable { UUID.randomUUID().toString() }
-    val editingId by rememberSaveable { mutableStateOf(existing?.id) }
+    state: AccountState, actions: AccountActions,
+    draft: com.example.findme.data.local.ScheduleDraft? = null, dismiss: () -> Unit) {
+    val draftId = rememberSaveable { draft?.id ?: UUID.randomUUID().toString() }
+    val editingId by rememberSaveable { mutableStateOf(draft?.editingId ?: existing?.id) }
+    val initial = draft?.activities?.first() ?: existing
     // A weekly series and a one-off activity cannot be turned into each other; only new activities choose.
-    var once by rememberSaveable { mutableStateOf(existing?.isOneOff ?: false) }
-    var onceText by rememberSaveable { mutableStateOf(existing?.oneOffDate ?: maxOf(initialDate, today).toString()) }
+    var once by rememberSaveable { mutableStateOf(initial?.isOneOff ?: false) }
+    var onceText by rememberSaveable { mutableStateOf(initial?.oneOffDate ?: maxOf(initialDate, today).toString()) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     val onceDate = LocalDate.parse(onceText)
-    var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
-    var location by rememberSaveable { mutableStateOf(existing?.location.orEmpty()) }
-    var start by rememberSaveable { mutableStateOf(existing?.startTime ?: "09:00") }
-    var end by rememberSaveable { mutableStateOf(existing?.endTime ?: "10:00") }
-    var endsNextDay by rememberSaveable { mutableStateOf(existing?.endsNextDay ?: false) }
-    var selectedDays by rememberSaveable { mutableStateOf(listOf(existing?.dayOfWeek ?: initialDay)) }
-    var category by rememberSaveable { mutableStateOf(existing?.category ?: "university") }
-    var modality by rememberSaveable { mutableStateOf(existing?.modality ?: "presencial") }
+    var title by rememberSaveable { mutableStateOf(initial?.title.orEmpty()) }
+    var location by rememberSaveable { mutableStateOf(initial?.location.orEmpty()) }
+    var start by rememberSaveable { mutableStateOf(initial?.startTime ?: "09:00") }
+    var end by rememberSaveable { mutableStateOf(initial?.endTime ?: "10:00") }
+    var endsNextDay by rememberSaveable { mutableStateOf(initial?.endsNextDay ?: false) }
+    var selectedDays by rememberSaveable {
+        mutableStateOf(draft?.activities?.map { it.dayOfWeek } ?: listOf(initial?.dayOfWeek ?: initialDay))
+    }
+    var category by rememberSaveable { mutableStateOf(initial?.category ?: "university") }
+    var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
         id = editingId ?: UUID.nameUUIDFromBytes("$draftId:once".toByteArray(Charsets.UTF_8)).toString(),
@@ -1337,6 +1359,13 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         Field(location, { location = it.take(160) }, "Lugar o aula (opcional)")
         val feedback = problem?.takeIf { showProblem } ?: state.error?.takeIf { submitted }
         feedback?.let { FormProblem(it) }
+        OutlinedButton(onClick = {
+            submitted = true
+            showProblem = false
+            actions.saveScheduleDraft(com.example.findme.data.local.ScheduleDraft(draftId, editingId, activities))
+        }, enabled = !state.busy && activities.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+            Text("Guardar borrador en este teléfono")
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = dismiss) { Text("Cancelar") }

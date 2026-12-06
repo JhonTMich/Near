@@ -33,6 +33,8 @@ interface AccountActions {
     /** Rings the alarm now with the chosen sound, so the person can hear it before relying on it. */
     fun testAlarm() {}
     fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {}
+    fun saveScheduleDraft(draft: com.example.findme.data.local.ScheduleDraft) {}
+    fun discardScheduleDraft(id: String) {}
     fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) {}
     /** Ends the activity in progress at the current minute, only for this date. */
     fun endActivityNow(id: String, originalDate: String) {}
