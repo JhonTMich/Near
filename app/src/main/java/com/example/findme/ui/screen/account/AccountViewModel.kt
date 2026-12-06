@@ -22,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -41,6 +42,7 @@ import java.time.ZonedDateTime
 data class AccountState(
     val settings: AccountSettings = AccountSettings(),
     val lastSync: Instant? = null,
+    val alarmTestMessage: String? = null,
     val syncIssue: Boolean = false,
     val peopleRevision: Int = 0,
     val scheduleRevision: Int = 0,
@@ -60,6 +62,7 @@ data class AccountState(
     val profile: AccountProfile? = null,
     val schedules: List<ScheduleDto> = emptyList(),
     val savedScheduleDraftId: String? = null,
+    val scheduleDrafts: List<ScheduleDraft> = emptyList(),
     val statuses: List<StatusOverrideDto> = emptyList(),
     val connections: List<PersonConnection> = emptyList(),
     val profiles: List<AccountProfile> = emptyList(),
@@ -169,9 +172,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.auth.sessionStatus.collectLatest {
                 val id = repository.auth.accountId() ?: return@collectLatest
-                preferences.settings(id).collect { settings ->
-                    if (repository.auth.accountId() == id) _state.update { old -> old.copy(settings = settings) }
-                }
+                preferences.settings(id).combine(ScheduleDraftStore.observe(getApplication(), id), ::Pair)
+                    .collect { (settings, drafts) ->
+                        if (repository.auth.accountId() == id) _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
+                    }
             }
         }
     }
@@ -388,7 +392,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             // reminders, attendance), unless the last write is old enough for its sync time to matter.
             if (complete || previous != null) saveCurrentCache(onlyIfChanged = true)
             if (remoteSchedules != null && remoteStatuses != null && remoteConnections != null && remoteProfiles != null) {
-                publishWidgetSnapshot(onlyIfChanged = true)
+                publishWidgetSnapshot(remoteSync = true)
             }
             if (remoteSchedules != null && remoteStatuses != null && remotePreferences != null) updateStatusNotifications()
         }
@@ -477,17 +481,17 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun publishWidgetSnapshot(onlyIfChanged: Boolean = false) {
+    private suspend fun publishWidgetSnapshot(remoteSync: Boolean = false) {
         val profile = _state.value.profile ?: return
         if (repository.auth.currentUserOrNull()?.id != profile.id) return
         val profiles = _state.value.profiles.filterNot { it.id == profile.id } + profile
         val content = Triple(profiles, allSchedules, allStatuses)
-        if (onlyIfChanged && widgetWrites.unchanged(content)) return
+        if (remoteSync && widgetWrites.unchanged(content)) return
         try {
-            com.example.findme.widget.WidgetStore.publish(getApplication(), profile.id, profiles, allSchedules, allStatuses) {
+            com.example.findme.widget.WidgetStore.publish(getApplication(), profile.id, profiles, allSchedules, allStatuses, remoteSync = remoteSync) {
                 repository.auth.currentUserOrNull()?.id == profile.id
             }
-            widgetWrites.wrote(content)
+            if (remoteSync) widgetWrites.wrote(content)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { android.util.Log.w("AccountViewModel", "Widget update failed", error) }
     }
@@ -565,6 +569,19 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch { preferences.setAlarmSnoozeMinutes(id, minutes) }
     }
+    override fun scheduleAlarmTest() {
+        val owner = repository.auth.currentUserOrNull()?.id ?: return
+        val app = getApplication<android.app.Application>()
+        val message = try {
+            if (com.example.findme.reminders.ActivityReminders.scheduleTest(app, owner))
+                "Prueba programada para dentro de un minuto. Ya puedes bloquear el teléfono."
+            else "Prueba programada. Android puede retrasarla porque las alarmas exactas están desactivadas."
+        } catch (_: RuntimeException) {
+            "Android no pudo programar la prueba."
+        }
+        _state.update { it.copy(alarmTestMessage = message) }
+    }
+
     override fun testAlarm() {
         val app = getApplication<android.app.Application>()
         val ringing = com.example.findme.reminders.ReminderAlarm.Ringing.of("test", "Así sonará tu alarma",
@@ -605,6 +622,19 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         com.example.findme.widget.WidgetStore.clear(getApplication())
         forgetWrites()
     }
+    override fun saveScheduleDraft(draft: ScheduleDraft) = perform(failure = "No se pudo guardar el borrador.") {
+        val owner = repository.auth.accountId() ?: return@perform
+        ScheduleDraftStore.save(getApplication(), owner, draft)
+        if (repository.auth.accountId() == owner) {
+            _state.update { it.copy(savedScheduleDraftId = draft.id, notice = "Borrador guardado en este teléfono.") }
+        }
+    }
+
+    override fun discardScheduleDraft(id: String) = perform(failure = "No se pudo eliminar el borrador.") {
+        val owner = repository.auth.accountId() ?: return@perform
+        ScheduleDraftStore.remove(getApplication(), owner, id)
+    }
+
     override fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {
         perform {
             require(activities.isNotEmpty()) { "Elige al menos un día." }
@@ -644,6 +674,13 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 ) }
             } finally { scheduleSync.finishWrite() }
             snapshotMutex.withLock { saveCurrentCache() }
+            if (_state.value.scheduleDrafts.any { it.id == draftId }) {
+                try {
+                    ScheduleDraftStore.remove(getApplication(), ownerId, draftId)
+                } catch (_: java.io.IOException) {
+                    _state.update { it.copy(notice = "Actividad guardada. No se pudo quitar su borrador local.") }
+                }
+            }
             publishWidgetSnapshot()
         }
     }
@@ -656,11 +693,20 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         val ownerId = repository.userId()
         val zone = runCatching { ZoneId.of(_state.value.profile?.timezone) }.getOrDefault(ZoneId.systemDefault())
         val today = java.time.LocalDate.now(zone)
-        // Importing the same file again updates the same rows instead of clashing with them.
-        val current = _state.value.schedules.filterNot { row -> activities.any { it.id == row.id } }
+        require(activities.size <= com.example.findme.domain.model.IcsImport.MAX_ACTIVITIES) {
+            "Elige eventos que sumen como máximo 200 actividades."
+        }
+        // Namespace new imports by account, and keep identifiers from older imports already owned here.
+        val existing = _state.value.schedules
+        val ownedIds = existing.filter { it.sourceId == null }.mapTo(mutableSetOf()) { it.id }
+        val rowsToImport = activities.map { row ->
+            if (row.id in ownedIds) row else row.copy(id = java.util.UUID.nameUUIDFromBytes(
+                "ics:$ownerId:${row.id}".toByteArray(Charsets.UTF_8)).toString())
+        }.distinctBy { it.id }
+        val current = existing.filterNot { row -> rowsToImport.any { it.id == row.id } }
         val accepted = mutableListOf<ScheduleDto>()
         var left = 0
-        activities.forEach { activity ->
+        rowsToImport.forEach { activity ->
             val invalid = validateSchedule(activity.dayOfWeek, activity.startTime, activity.endTime, activity.title, activity.endsNextDay)
                 ?: activity.oneOffDate?.let { com.example.findme.domain.model.validateOneOffDate(java.time.LocalDate.parse(it), today) }
             if (invalid != null || findScheduleConflict(current + accepted, activity) != null) left++
@@ -669,15 +715,12 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         if (accepted.isEmpty()) throw IllegalArgumentException("Ninguna actividad se pudo importar: todas coinciden con tu horario o no son válidas.")
         scheduleSync.beginWrite()
         try {
-            // Weekly and one-off rows go in separate requests, so every row of a request has the same fields.
-            val (once, weekly) = accepted.partition { it.isOneOff }
-            val rows = ((if (weekly.isNotEmpty()) repository.saveSchedules(weekly) else emptyList()) +
-                (if (once.isNotEmpty()) repository.saveSchedules(once) else emptyList())).withPauses(_state.value.pauses)
+            val rows = repository.importSchedules(accepted).withPauses(_state.value.pauses)
             if (repository.auth.currentUserOrNull()?.id != ownerId) return@perform
             val ids = rows.map { it.id }.toSet()
             allSchedules = allSchedules.filterNot { it.id in ids } + rows
             _state.update { old -> old.copy(schedules = old.schedules.filterNot { it.id in ids } + rows, savedScheduleDraftId = draftId,
-                notice = "Importadas ${rows.size} actividades" + if (left > 0) ". $left no se importaron porque coinciden con tu horario." else ".") }
+                notice = "Importadas ${rows.size} actividades" + if (left > 0) ". $left se omitieron por cruces o fechas no válidas." else ".") }
         } finally { scheduleSync.finishWrite() }
         snapshotMutex.withLock { saveCurrentCache() }
         publishWidgetSnapshot()
@@ -1032,6 +1075,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     override fun deleteAccount(password: String) = perform {
         val owner = repository.userId()
         repository.deleteAccount(password)
+        ScheduleDraftStore.clear(getApplication(), owner)
         forgetAutoPlaces(owner)
         _state.value = AccountState(initializing = false, notice = "Tu cuenta y tus datos se eliminaron.")
         com.example.findme.widget.WidgetStore.clear(getApplication())

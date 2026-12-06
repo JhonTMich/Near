@@ -4,7 +4,9 @@ package com.example.findme.ui.screen.account
 
 import android.app.NotificationManager
 import android.content.ClipData
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
@@ -815,6 +817,7 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
 private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
+    var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -963,6 +966,19 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         Spacer(Modifier.width(8.dp))
         Text("Añadir actividad")
     }
+    if (state.scheduleDrafts.isNotEmpty()) Panel {
+        SectionHeading(Icons.Default.Edit, "Borradores en este teléfono")
+        state.scheduleDrafts.forEach { draft ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { openDraftId = draft.id }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                    Text(draft.activities.first().title.ifBlank { "Actividad sin título" })
+                }
+                TextButton(onClick = { actions.discardScheduleDraft(draft.id) }, enabled = !state.busy) {
+                    Text("Descartar")
+                }
+            }
+        }
+    }
     SchedulePausesPanel(state, today, onAdd = { pausing = true }, onDelete = { pendingPauseDelete = it })
     CalendarImportPanel(state, actions, zone, today)
     oneOff?.let { (id, original) ->
@@ -974,6 +990,10 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     pendingPauseDelete?.let { paused -> Confirm("¿Quitar la pausa «${paused.title}»?", "Tu horario semanal volverá a aplicarse del ${paused.rangeLabel()}.",
         { pendingPauseDelete = null }, { actions.deletePause(paused.id); pendingPauseDelete = null }) }
     if (showEditor) ScheduleEditor(editing, day, date, today, state, actions) { showEditor = false }
+    state.scheduleDrafts.firstOrNull { it.id == openDraftId }?.let { draft ->
+        val original = state.schedules.find { it.id == draft.editingId }
+        ScheduleEditor(original, day, date, today, state, actions, draft) { openDraftId = null }
+    }
     pendingDelete?.let { schedule ->
         val owner = state.profile?.id.orEmpty()
         val sharedPlan = Plans.forActivity(state.plans, schedule.id, owner)
@@ -1060,7 +1080,7 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
     Sheet(dismiss, "Importar ${result.candidates.size} eventos",
-        if (result.skipped > 0) "${result.skipped} eventos no se pueden importar: de todo el día, ya pasados o con otras repeticiones." else null,
+        if (result.skipped > 0) "${result.skipped} eventos omitidos por sus fechas, duración o reglas de repetición." else null,
         gesturesEnabled = false) {
         ScheduleChoice("Tipo de actividad", ActivityCategory.entries, ActivityCategory.fromKey(category), { category = it.key },
             leading = ActivityCategory.fromKey(category).icon) { it.label }
@@ -1071,8 +1091,11 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
                 Checkbox(checked, onCheckedChange = null)
                 Column(Modifier.weight(1f)) {
                     Text(event.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val whenText = if (event.weekly) event.days.joinToString(", ") { days[it - 1].take(3) } + " · cada semana"
-                        else event.date!!.longDate()
+                    val whenText = when {
+                        event.weekly -> event.days.joinToString(", ") { days[it - 1].take(3) } + " · cada semana"
+                        event.dates.isNotEmpty() -> "${event.dates.size} fechas · hasta el ${event.dates.last().date.longDate()}"
+                        else -> requireNotNull(event.date).longDate()
+                    }
                     Text("$whenText · ${formatScheduleTime(event.start)}–${formatScheduleTime(event.end)}",
                         color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
@@ -1256,22 +1279,26 @@ private fun ScheduleOccurrenceEditor(
 
 @Composable
 private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate: LocalDate, today: LocalDate,
-    state: AccountState, actions: AccountActions, dismiss: () -> Unit) {
-    val draftId = rememberSaveable { UUID.randomUUID().toString() }
-    val editingId by rememberSaveable { mutableStateOf(existing?.id) }
+    state: AccountState, actions: AccountActions,
+    draft: com.example.findme.data.local.ScheduleDraft? = null, dismiss: () -> Unit) {
+    val draftId = rememberSaveable { draft?.id ?: UUID.randomUUID().toString() }
+    val editingId by rememberSaveable { mutableStateOf(draft?.editingId ?: existing?.id) }
+    val initial = draft?.activities?.first() ?: existing
     // A weekly series and a one-off activity cannot be turned into each other; only new activities choose.
-    var once by rememberSaveable { mutableStateOf(existing?.isOneOff ?: false) }
-    var onceText by rememberSaveable { mutableStateOf(existing?.oneOffDate ?: maxOf(initialDate, today).toString()) }
+    var once by rememberSaveable { mutableStateOf(initial?.isOneOff ?: false) }
+    var onceText by rememberSaveable { mutableStateOf(initial?.oneOffDate ?: maxOf(initialDate, today).toString()) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     val onceDate = LocalDate.parse(onceText)
-    var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
-    var location by rememberSaveable { mutableStateOf(existing?.location.orEmpty()) }
-    var start by rememberSaveable { mutableStateOf(existing?.startTime ?: "09:00") }
-    var end by rememberSaveable { mutableStateOf(existing?.endTime ?: "10:00") }
-    var endsNextDay by rememberSaveable { mutableStateOf(existing?.endsNextDay ?: false) }
-    var selectedDays by rememberSaveable { mutableStateOf(listOf(existing?.dayOfWeek ?: initialDay)) }
-    var category by rememberSaveable { mutableStateOf(existing?.category ?: "university") }
-    var modality by rememberSaveable { mutableStateOf(existing?.modality ?: "presencial") }
+    var title by rememberSaveable { mutableStateOf(initial?.title.orEmpty()) }
+    var location by rememberSaveable { mutableStateOf(initial?.location.orEmpty()) }
+    var start by rememberSaveable { mutableStateOf(initial?.startTime ?: "09:00") }
+    var end by rememberSaveable { mutableStateOf(initial?.endTime ?: "10:00") }
+    var endsNextDay by rememberSaveable { mutableStateOf(initial?.endsNextDay ?: false) }
+    var selectedDays by rememberSaveable {
+        mutableStateOf(draft?.activities?.map { it.dayOfWeek } ?: listOf(initial?.dayOfWeek ?: initialDay))
+    }
+    var category by rememberSaveable { mutableStateOf(initial?.category ?: "university") }
+    var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
         id = editingId ?: UUID.nameUUIDFromBytes("$draftId:once".toByteArray(Charsets.UTF_8)).toString(),
@@ -1337,6 +1364,13 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         Field(location, { location = it.take(160) }, "Lugar o aula (opcional)")
         val feedback = problem?.takeIf { showProblem } ?: state.error?.takeIf { submitted }
         feedback?.let { FormProblem(it) }
+        OutlinedButton(onClick = {
+            submitted = true
+            showProblem = false
+            actions.saveScheduleDraft(com.example.findme.data.local.ScheduleDraft(draftId, editingId, activities))
+        }, enabled = !state.busy && activities.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+            Text("Guardar borrador en este teléfono")
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = dismiss) { Text("Cancelar") }
@@ -1853,7 +1887,9 @@ private fun GroupEditor(existing: PersonGroup?, state: AccountState, actions: Ac
 @Composable
 private fun PlansPanel(state: AccountState, actions: AccountActions) {
     val own = state.profile?.id ?: return
+    val context = LocalContext.current
     var cancelling by remember { mutableStateOf<PlanProposal?>(null) }
+    var calendarErrorFor by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
     val plans = Plans.upcoming(state.plans, now).filter { it.status != "cancelled" }
     if (plans.isEmpty()) return
@@ -1884,6 +1920,16 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
                         }
                         plan.status == "accepted" -> {
                             StatusPill(if (received) "Aceptado · en tu horario" else "$other aceptó · en tu horario", BrandSky)
+                            val calendarIntent = remember(plan) { planCalendarIntent(plan) }
+                            if (calendarIntent != null) TextButton(onClick = {
+                                calendarErrorFor = null
+                                try {
+                                    context.startActivity(calendarIntent)
+                                } catch (_: ActivityNotFoundException) {
+                                    calendarErrorFor = plan.id
+                                }
+                            }) { Text("Añadir al calendario") }
+                            if (calendarErrorFor == plan.id) FormProblem("No hay una app de calendario disponible.")
                             if (Plans.canCancel(plan, own, now)) TextButton(onClick = { cancelling = plan }, enabled = !state.busy) {
                                 Text("Cancelar plan", color = MaterialTheme.colorScheme.error)
                             }
@@ -1895,6 +1941,17 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
         }
     }
     cancelling?.let { plan -> CancelPlanConfirmation(plan, { cancelling = null }, { actions.cancelPlan(plan.id); cancelling = null }) }
+}
+
+private fun planCalendarIntent(plan: PlanProposal): Intent? {
+    val start = runCatching { Instant.parse(plan.startsAt) }.getOrNull() ?: return null
+    val end = runCatching { Instant.parse(plan.endsAt) }.getOrNull() ?: return null
+    if (!end.isAfter(start)) return null
+    return Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+        .putExtra(CalendarContract.Events.TITLE, plan.title)
+        .putExtra(CalendarContract.Events.EVENT_LOCATION, plan.location)
+        .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.toEpochMilli())
+        .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.toEpochMilli())
 }
 
 @Composable
@@ -2161,6 +2218,18 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
         }
     } else {
         Sheet(dismiss, "Alarmas y recordatorios") {
+            val now = profileClock(state.profile?.zone() ?: ZoneId.systemDefault())
+            val upcoming = com.example.findme.reminders.ActivityReminders.upcoming(state.schedules, now, settings)
+            if (upcoming != null) {
+                val time = upcoming.remindAt.format(DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.ROOT))
+                val alarm = settings.reminderFor(ReminderKind.of(upcoming.schedule)).alarm
+                Text("Próximo aviso: $time · ${upcoming.schedule.title}",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(if (alarm) "Alarma" else "Notificación", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+            } else if (settings.reminders) {
+                Text("No hay actividades próximas con avisos configurados.", color = TextMuted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
             AccountSettingsSwitch("Activar avisos",
                 "También avisa si aún no llegas ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min después de que empiece una actividad presencial.",
                 settings.reminders, actions::setReminders)
@@ -2305,7 +2374,9 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
             } catch (_: android.content.ActivityNotFoundException) { }
         }
     }
-    SettingsRow(Icons.Default.PlayArrow, "Probar la alarma", chevron = false) { actions.testAlarm() }
+    SettingsRow(Icons.Default.PlayArrow, "Escuchar el sonido", chevron = false) { actions.testAlarm() }
+    SettingsRow(Icons.Default.Alarm, "Probar en un minuto", chevron = false) { actions.scheduleAlarmTest() }
+    state.alarmTestMessage?.let { Text(it, color = TextMuted, style = MaterialTheme.typography.bodySmall) }
 }
 
 /**

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.findme.data.local.*
+import com.example.findme.data.model.ScheduleDto
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -12,6 +13,27 @@ import org.junit.Test
 import java.util.UUID
 
 class AccountSettingsPersistenceTest {
+    @Test fun scheduleDraftsRemainLocalAndAccountScoped() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = UUID.randomUUID().toString()
+        val other = UUID.randomUUID().toString()
+        val activity = ScheduleDto("draft-activity", dayOfWeek = 3, startTime = "10:00", endTime = "11:00",
+            title = "Actividad sin publicar", location = "")
+        val draft = ScheduleDraft("draft", null, listOf(activity))
+        try {
+            ScheduleDraftStore.save(context, owner, draft)
+            assertEquals(listOf(draft), ScheduleDraftStore.observe(context, owner).first())
+            assertTrue(ScheduleDraftStore.observe(context, other).first().isEmpty())
+            val updated = draft.copy(activities = listOf(activity.copy(title = "Título corregido")))
+            ScheduleDraftStore.save(context, owner, updated)
+            assertEquals(listOf(updated), ScheduleDraftStore.observe(context, owner).first())
+            ScheduleDraftStore.remove(context, owner, draft.id)
+            assertTrue(ScheduleDraftStore.observe(context, owner).first().isEmpty())
+        } finally {
+            ScheduleDraftStore.clear(context, owner)
+        }
+    }
+
     @Test fun firstRuleOnlyEnablesItsOwnTypeAndCanBeRemoved() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = AccountSettingsRepository(context)

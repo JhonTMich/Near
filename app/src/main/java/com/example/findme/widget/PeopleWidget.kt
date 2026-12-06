@@ -24,6 +24,7 @@ import com.example.findme.data.local.dataStore
 import com.example.findme.util.NotificationHelper
 import kotlinx.coroutines.flow.first
 import java.time.Instant
+import java.time.ZoneId
 
 class PeopleWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = PeopleWidget()
@@ -57,15 +58,21 @@ class PeopleWidget : GlanceAppWidget() {
                 SignedOutWidget(context, size.width.value, size.height.value)
                 return@provideContent
             }
-            val rows = PeopleRows.build(data.owner, data.profiles, data.schedules, data.statuses, Instant.now())
-            val shown = rows.take(PeopleRows.capacity(size.height.value, context.resources.configuration.fontScale))
+            val now = Instant.now()
+            val rows = PeopleRows.build(data.owner, data.profiles, data.schedules, data.statuses, now)
+            val freshness = WidgetStore.freshnessLabel(data.remoteSyncedAt, prefs[WidgetStore.errorKey] != null, now, ZoneId.systemDefault())
+            val fontScale = context.resources.configuration.fontScale
+            val shown = rows.take(PeopleRows.capacity(size.height.value - 15f * fontScale, fontScale))
             val ink = Color(0xFF1F2A44)
             val openPeople = actionStartActivity(Intent(context, MainActivity::class.java).setAction(NotificationHelper.OPEN_PEOPLE))
             Column(GlanceModifier.fillMaxSize().cornerRadius(24.dp).background(ImageProvider(R.drawable.widget_surface_signed_out))
                 .padding(horizontal = 14.dp, vertical = 10.dp).clickable(openPeople)) {
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-                    Text("Tu gente", GlanceModifier.defaultWeight(),
-                        style = TextStyle(color = ColorProvider(ink), fontSize = 16.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    Column(GlanceModifier.defaultWeight()) {
+                        Text("Tu gente", style = TextStyle(color = ColorProvider(ink), fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold), maxLines = 1)
+                        Text(freshness, style = TextStyle(color = ColorProvider(ink), fontSize = 11.sp), maxLines = 1)
+                    }
                     Image(ImageProvider(R.drawable.widget_ic_refresh), "Actualizar",
                         GlanceModifier.size(28.dp).padding(5.dp).clickable(actionRunCallback<RefreshConnectionWidget>()),
                         colorFilter = ColorFilter.tint(ColorProvider(ink)))
