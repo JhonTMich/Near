@@ -23,6 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -35,6 +38,7 @@ import com.example.findme.domain.model.ScheduleSyncGuard
 import com.example.findme.domain.model.ConnectionControls
 import com.example.findme.util.NotificationHelper
 import com.example.findme.push.PushAlerts
+import com.example.findme.places.AutoPlaces
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -157,7 +161,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                         passwordRecovery = old.passwordRecovery || recovering) }
                     // This device receives this account's pushes from now on.
                     launch { com.example.findme.push.PushTokens.register() }
-                    launch { loadAutoPlaces(id) }
+                    launch { activateAutoPlaces(id) }
                     // Show the last successful sync at once, then refresh it from the network.
                     restoreCache(id)
                     refresh()
@@ -177,6 +181,19 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                         if (repository.auth.accountId() == id) _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
                     }
             }
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            repository.auth.sessionStatus.map { repository.auth.accountId() }.distinctUntilChanged()
+                .collectLatest { owner ->
+                    _state.update { it.copy(autoPlaces = emptyList()) }
+                    if (owner == null) return@collectLatest
+                    AutoPlaces.observe(getApplication(), owner)
+                        .catch { android.util.Log.w("AccountViewModel", "Could not read saved places", it) }
+                        .collect { places -> _state.update { it.copy(autoPlaces = places) } }
+                }
         }
     }
 
@@ -840,13 +857,12 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(notice = "Mensaje enviado a ${recipients.size} personas de «${group.name}». Se conserva durante 24 horas.") }
     }
 
-    private suspend fun loadAutoPlaces(owner: String) {
-        val places = runCatching { com.example.findme.places.AutoPlaces.places(getApplication(), owner) }.getOrDefault(emptyList())
-        if (repository.auth.currentUserOrNull()?.id == owner) _state.update { it.copy(autoPlaces = places) }
+    private suspend fun activateAutoPlaces(owner: String) {
+        if (repository.auth.accountId() != owner) return
         // Opening the app is enough to move a place an older version saved as your status.
-        runCatching { com.example.findme.places.AutoPlaces.moveLegacyStatus(getApplication(), owner) }
-        runCatching { com.example.findme.places.AutoPlaces.register(getApplication(), owner) }
-        runCatching { com.example.findme.places.AutoPlaces.reconcile(getApplication(), locate = true) }
+        runCatching { AutoPlaces.moveLegacyStatus(getApplication(), owner) }
+        runCatching { AutoPlaces.register(getApplication(), owner) }
+        runCatching { AutoPlaces.reconcile(getApplication(), locate = true) }
     }
     /** Saved places are home addresses and the like: they do not outlive the session on this phone. */
     private suspend fun forgetAutoPlaces(owner: String? = repository.auth.currentUserOrNull()?.id) {
@@ -867,6 +883,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             ?: com.example.findme.places.AutoPlaces.currentLocation(getApplication())?.let { it.latitude to it.longitude }
             ?: throw IllegalArgumentException("No pudimos saber dónde estás. Activa la ubicación del teléfono e inténtalo de nuevo.")
         val places = com.example.findme.places.AutoPlaces.add(getApplication(), owner, label, latitude, longitude, radius, at?.address, category)
+        if (repository.auth.accountId() != owner) return@perform
         _state.update { it.copy(autoPlaces = places, notice = "Lugar guardado. Al llegar compartiremos «${label.trim()}».") }
         refreshPlaceStatus(owner)
     }
@@ -925,13 +942,16 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     override fun removeAutoPlace(id: String) = perform {
         val owner = repository.userId()
         val places = com.example.findme.places.AutoPlaces.remove(getApplication(), owner, id)
+        if (repository.auth.accountId() != owner) return@perform
         _state.update { it.copy(autoPlaces = places, notice = "Lugar quitado.") }
         refreshPlaceStatus(owner)
     }
     /** After the location permission changes, so the geofences match what Android now allows. */
     override fun refreshAutoPlaces() {
-        val owner = repository.auth.currentUserOrNull()?.id ?: return
-        viewModelScope.launch { loadAutoPlaces(owner) }
+        viewModelScope.launch {
+            val owner = repository.auth.accountId() ?: return@launch
+            activateAutoPlaces(owner)
+        }
     }
 
     /** Applies the new pauses to every loaded schedule, then saves the cache and refreshes the widget and reminders. */
