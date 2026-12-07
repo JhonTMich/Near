@@ -3,12 +3,25 @@ package com.example.findme.widget
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import com.example.findme.data.local.dataStore
 
 /** Both home-screen widgets share the cached data and the background work that refreshes it. */
 object NearWidgets {
+    private val clockKey = longPreferencesKey("widget_clock")
+
+    /** Invalidate any active composition and redraw both widgets from the cached data. */
+    internal suspend fun refreshClock(context: Context) {
+        if (!anyPlaced(context)) return
+        WidgetBoundaryAlarm.reschedule(context)
+        context.dataStore.edit { it[clockKey] = System.currentTimeMillis() }
+        updateAll(context)
+    }
+
     suspend fun updateAll(context: Context) {
         updateWidgets(context, ConnectionWidgetReceiver::class.java, ConnectionWidget())
         updateWidgets(context, PeopleWidgetReceiver::class.java, PeopleWidget())
@@ -43,6 +56,6 @@ object NearWidgets {
         val work = androidx.work.WorkManager.getInstance(context)
         work.cancelUniqueWork("GlanceWidgetUpdateWorker")
         work.cancelUniqueWork("WidgetManualRefresh")
-        work.cancelUniqueWork("WidgetStatusBoundary")
+        WidgetBoundaryAlarm.cancel(context)
     }
 }

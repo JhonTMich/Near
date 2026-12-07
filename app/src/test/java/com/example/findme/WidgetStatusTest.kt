@@ -1,9 +1,12 @@
 package com.example.findme
 
+import com.example.findme.data.model.AccountProfile
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
-import com.example.findme.widget.WidgetStore
+import com.example.findme.widget.WidgetBoundaryAlarm
+import com.example.findme.widget.WidgetData
 import com.example.findme.widget.WidgetScene
+import com.example.findme.widget.WidgetStore
 import com.example.findme.widget.sceneForSharedStatus
 import com.example.findme.widget.streetStatus
 import com.example.findme.widget.widgetStatus
@@ -35,6 +38,27 @@ class WidgetStatusTest {
         assertEquals("Actualizado 05/12 18:00",
             WidgetStore.freshnessLabel(synced.toEpochMilli(), false, synced.plusSeconds(86_400), zone))
         assertEquals("Sin actualizar", WidgetStore.freshnessLabel(synced.toEpochMilli(), true, synced, zone))
+    }
+
+    @Test fun nextBoundaryUsesEachPersonsZoneAndSkipsAnEndAlreadyReached() {
+        val contactLesson = lesson.copy(userId = "contact", startTime = "08:00", endTime = "09:30")
+        val data = WidgetData(
+            "me", listOf(AccountProfile("me", "Yo", "America/Lima"), AccountProfile("contact", "Ana", "America/Mexico_City")),
+            listOf(lesson, contactLesson), emptyList()
+        )
+        val contactEnd = now.plusMinutes(30).toInstant()
+        assertEquals(contactEnd, WidgetBoundaryAlarm.nextBoundary(data, now.toInstant()))
+        assertEquals(now.plusHours(1).toInstant(), WidgetBoundaryAlarm.nextBoundary(data, contactEnd))
+    }
+
+    @Test fun nextBoundaryUsesAnActiveSharedStatusExpiryBeforeTheNextActivity() {
+        val expiry = now.plusMinutes(5).toInstant()
+        val manual = StatusOverrideDto("override", "me", true, "En casa", expiresAt = expiry.toString())
+        val inactive = manual.copy(id = "inactive", isActive = false, expiresAt = now.plusMinutes(1).toInstant().toString())
+        val next = lesson.copy(startTime = "12:00", endTime = "13:00")
+        val data = WidgetData("me", listOf(AccountProfile("me", "Yo", "America/Lima")), listOf(next), listOf(manual, inactive))
+        assertEquals(expiry, WidgetBoundaryAlarm.nextBoundary(data, now.toInstant()))
+        assertEquals(now.plusHours(2).toInstant(), WidgetBoundaryAlarm.nextBoundary(data, expiry))
     }
 
     @Test fun manualStatusWinsUntilItsExactExpiry() {

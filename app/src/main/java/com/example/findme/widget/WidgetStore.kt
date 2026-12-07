@@ -3,7 +3,6 @@ package com.example.findme.widget
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.glance.appwidget.updateAll
 import com.example.findme.data.local.dataStore
 import com.example.findme.data.model.AccountProfile
 import com.example.findme.data.model.ScheduleDto
@@ -48,8 +47,7 @@ object WidgetStore {
             it[cacheKey] = json.encodeToString(WidgetData.serializer(), data)
             if (remoteSync) it.remove(errorKey)
         }
-        NearWidgets.updateAll(context)
-        GlanceWidgetWorker.enqueueBoundaryUpdate(context)
+        NearWidgets.refreshClock(context)
         // Reminders, attendance and the late warning read this cache, also without a widget: keep it fresh
         // in the background instead of only when Near is opened.
         GlanceWidgetWorker.ensurePeriodicUpdate(context)
@@ -63,7 +61,7 @@ object WidgetStore {
 
     suspend fun clear(context: Context) {
         context.dataStore.edit { it.remove(cacheKey); it.remove(errorKey) }
-        androidx.work.WorkManager.getInstance(context).cancelUniqueWork("WidgetStatusBoundary")
+        WidgetBoundaryAlarm.reschedule(context)
         com.example.findme.reminders.ActivityReminders.cancel(context)
         com.example.findme.reminders.ActivityReminders.cancelTest(context)
         com.example.findme.reminders.ReminderAlarm.cancel(context)
