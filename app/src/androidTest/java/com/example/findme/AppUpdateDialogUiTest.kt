@@ -44,6 +44,21 @@ class AppUpdateDialogUiTest {
         screenshot("update-dialog-open")
     }
 
+    @Test fun revealsMoreNewsAndKeepsUpdateActionsVisible() {
+        compose.setContent { NearTheme { AppUpdateDialog(state, {}, {}, {}) } }
+        val more = hasText("Ver 1 más")
+        val lastNews = hasText("Puedes cancelar un plan aceptado desde Personas u Horario")
+        val newsList = compose.onNode(hasScrollToIndexAction())
+        newsList.performScrollToNode(more)
+        compose.onNode(more).performClick()
+        newsList.performScrollToNode(lastNews)
+        compose.onNode(lastNews).assertIsDisplayed().performClick()
+        newsList.performScrollToNode(hasText("Se quitan las actividades de ambos"))
+        compose.onNodeWithText("Se quitan las actividades de ambos").assertIsDisplayed()
+        compose.onNodeWithText("Actualizar ahora").assertIsDisplayed()
+        compose.onNodeWithText("Más tarde").assertIsDisplayed()
+    }
+
     @Test fun lightThemeAndDownload() {
         var current by androidx.compose.runtime.mutableStateOf(state)
         compose.setContent { NearTheme(AppTheme.Light) { AppUpdateDialog(current, {}, {}, {}) } }

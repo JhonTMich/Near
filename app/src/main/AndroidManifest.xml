@@ -96,6 +96,7 @@
             </intent-filter>
         </service>
 
+        <receiver android:name=".widget.WidgetBoundaryReceiver" android:exported="false" />
         <receiver android:name=".reminders.ReminderReceiver" android:exported="false" />
         <receiver android:name=".reminders.ReminderSnoozeReceiver" android:exported="false" />
         <service android:name=".reminders.ReminderAlarmService" android:exported="false"

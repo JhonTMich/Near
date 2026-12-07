@@ -16,11 +16,33 @@ import com.example.findme.ui.theme.NearTheme
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
 class AutoPlaceSheetTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun savingPlacesKeepsTheLegacyPlaceAndBothConcurrentEdits() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "legacy-place-storage-test"
+        val key = stringPreferencesKey("auto_places_$owner")
+        val original = context.dataStore.data.first()[key]
+        try {
+            context.dataStore.edit {
+                it[key] = """[{"id":"home","label":"En casa","latitude":-12.0,"longitude":-77.0}]"""
+            }
+            val work = async { AutoPlaces.add(context, owner, "En el trabajo", -12.01, -77.01) }
+            val campus = async { AutoPlaces.add(context, owner, "En la universidad", -12.02, -77.02) }
+            work.await()
+            campus.await()
+            val saved = AutoPlaces.observe(context, owner).first()
+            assertEquals(setOf("En casa", "En el trabajo", "En la universidad"), saved.map { it.label }.toSet())
+            assertEquals(AutoPlaces.RADIUS, saved.single { it.id == "home" }.radius)
+        } finally {
+            context.dataStore.edit { if (original == null) it.remove(key) else it[key] = original }
+        }
+    }
 
     @Test fun removingTheCurrentPlaceRetainsThePendingServerRemoval() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
