@@ -1,17 +1,14 @@
 package com.example.findme.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -20,9 +17,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +45,7 @@ fun AppUpdateDialog(state: UpdateState, onUpdate: () -> Unit, onLater: () -> Uni
     val items = remember(release.notes) { ReleaseNotes.items(release.notes) }
     Dialog(onDismissRequest = { if (!state.downloading) onLater() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = !state.downloading)) {
-        Surface(Modifier.padding(horizontal = 24.dp).widthIn(max = 420.dp).fillMaxWidth().animateContentSize(),
+        Surface(Modifier.padding(horizontal = 24.dp).widthIn(max = 420.dp).fillMaxWidth(),
             shape = RoundedCornerShape(28.dp), color = CardBg, contentColor = TextPrimary, border = BorderStroke(1.dp, HeroBorder)) {
             Column {
                 Header(version, if (state.downloading) "Descargando…" else when (items.size) {
@@ -60,7 +57,7 @@ fun AppUpdateDialog(state: UpdateState, onUpdate: () -> Unit, onLater: () -> Uni
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (state.downloading) Progress(state.progress)
                     else if (items.isEmpty()) Text(state.message, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
-                    else News(items)
+                    else key(version) { News(items, Modifier.weight(1f, fill = false)) }
                     Actions(state.downloading, onUpdate, onLater, onCancelDownload)
                 }
             }
@@ -86,13 +83,14 @@ private fun Header(version: String, subtitle: String) {
 }
 
 @Composable
-private fun News(items: List<ReleaseNotes.Item>) {
+private fun News(items: List<ReleaseNotes.Item>, modifier: Modifier) {
     var all by rememberSaveable { mutableStateOf(false) }
-    val shown = if (all) items else items.take(SHOWN_ITEMS)
-    Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        shown.forEachIndexed { index, item -> NewsRow(item, index) }
-        if (!all && items.size > SHOWN_ITEMS) TextButton(onClick = { all = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Ver ${items.size - SHOWN_ITEMS} más")
+    val shown = if (all) items.size else items.size.coerceAtMost(SHOWN_ITEMS)
+    LazyColumn(modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        items(count = shown, key = { it }) { index -> NewsRow(items[index], index) }
+        if (shown < items.size) item(key = "more") {
+            TextButton(onClick = { all = true }) { Text("Ver ${items.size - shown} más") }
         }
     }
 }
@@ -109,29 +107,31 @@ private fun NewsRow(item: ReleaseNotes.Item, index: Int) {
         Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.headline, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                 maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-            AnimatedVisibility(open && item.detail != null) {
-                Text(item.detail.orEmpty(), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            if (open && item.detail != null) {
+                Text(item.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
         if (item.detail != null) Icon(Icons.Default.ExpandMore, if (open) "Ver menos" else "Ver más",
-            tint = TextMuted, modifier = Modifier.size(20.dp).rotate(turn))
+            tint = TextMuted, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn })
     }
 }
 
 /** An icon that hints at what the note is about, in one of the brand colours. */
 @Composable
 private fun look(text: String, index: Int): Pair<ImageVector, Color> {
-    val words = text.lowercase()
-    val icon = when {
-        listOf("lugar", "ubicación", "calle", "camino").any { it in words } -> Icons.Default.Place
-        listOf("sesión", "entrar", "contraseña", "cuenta").any { it in words } -> Icons.Default.Lock
-        listOf("aviso", "notific", "recordatorio", "alarma").any { it in words } -> Icons.Default.NotificationsActive
-        listOf("plan", "sincroniz").any { it in words } -> Icons.Default.Event
-        listOf("horario", "actividad", "clase", "asistencia").any { it in words } -> Icons.Default.Schedule
-        listOf("widget").any { it in words } -> Icons.Default.Widgets
-        listOf("persona", "grupo", "contacto").any { it in words } -> Icons.Default.Group
-        listOf("arregl", "error", "falla", "corrig").any { it in words } -> Icons.Default.Build
-        else -> Icons.Default.AutoAwesome
+    val icon = remember(text) {
+        val words = text.lowercase()
+        when {
+            listOf("lugar", "ubicación", "calle", "camino").any { it in words } -> Icons.Default.Place
+            listOf("sesión", "entrar", "contraseña", "cuenta").any { it in words } -> Icons.Default.Lock
+            listOf("aviso", "notific", "recordatorio", "alarma").any { it in words } -> Icons.Default.NotificationsActive
+            listOf("plan", "sincroniz").any { it in words } -> Icons.Default.Event
+            listOf("horario", "actividad", "clase", "asistencia").any { it in words } -> Icons.Default.Schedule
+            "widget" in words -> Icons.Default.Widgets
+            listOf("persona", "grupo", "contacto").any { it in words } -> Icons.Default.Group
+            listOf("arregl", "error", "falla", "corrig").any { it in words } -> Icons.Default.Build
+            else -> Icons.Default.AutoAwesome
+        }
     }
     val tints = listOf(BrandAccent, BrandSky, BrandBlue, BrandSlate)
     return icon to tints[index % tints.size]
