@@ -12,12 +12,15 @@ import com.example.findme.data.local.ReminderKind
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.domain.model.formatScheduleTime
 import com.example.findme.domain.model.nextOccurrence
+import com.example.findme.places.AutoPlaces
 import com.example.findme.util.NotificationHelper
 import com.example.findme.widget.WidgetStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -182,10 +185,16 @@ class RemindersRescheduleReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                ActivityReminders.reschedule(context.applicationContext)
-                // Geofences are also forgotten on reboot and on app updates.
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-                    runCatching { com.example.findme.places.AutoPlaces.restore(context.applicationContext) }
+                coroutineScope {
+                    val app = context.applicationContext
+                    if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) launch {
+                        withTimeoutOrNull(8_000) {
+                            runCatching { AutoPlaces.restore(app) }
+                                .onFailure { android.util.Log.w("AutoPlaces", "Could not restore geofences", it) }
+                        }
+                    }
+                    runCatching { ActivityReminders.reschedule(app) }
+                        .onFailure { android.util.Log.w("ActivityReminders", "Could not reschedule reminders", it) }
                 }
             } finally { pending.finish() }
         }

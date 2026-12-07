@@ -11,6 +11,7 @@ import android.location.Location
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.findme.data.local.AccountSettingsRepository
 import com.example.findme.data.local.dataStore
@@ -19,7 +20,6 @@ import com.example.findme.data.network.accountId
 import com.example.findme.data.network.renewing
 import com.example.findme.data.repository.AccountRepository
 import com.example.findme.widget.GlanceWidgetWorker
-import com.example.findme.widget.WidgetStore
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingEvent
@@ -32,6 +32,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -117,8 +119,14 @@ object AutoPlaces {
     fun hasBackground(context: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    internal fun observe(context: Context, owner: String) =
+        context.dataStore.data.map { savedPlaces(it, owner) }.distinctUntilChanged()
+
     suspend fun places(context: Context, owner: String): List<AutoPlace> =
-        context.dataStore.data.first()[placesKey(owner)]?.let { decode(it) }.orEmpty()
+        savedPlaces(context.dataStore.data.first(), owner)
+
+    private fun savedPlaces(prefs: Preferences, owner: String): List<AutoPlace> =
+        prefs[placesKey(owner)]?.let(::decode).orEmpty()
 
     fun decode(value: String): List<AutoPlace> =
         runCatching { json.decodeFromString(ListSerializer(AutoPlace.serializer()), value) }.getOrDefault(emptyList())
@@ -129,12 +137,14 @@ object AutoPlaces {
         radius: Float = RADIUS, address: String? = null, category: String? = suggestedCategory(label)): List<AutoPlace> {
         validateLabel(label)?.let { throw IllegalArgumentException(it) }
         require(radius in RADIUS_CHOICES) { "Elige el tamaño de la zona." }
-        val current = places(context, owner)
-        require(current.size < MAX) { "Puedes guardar hasta $MAX lugares. Quita uno para añadir otro." }
-        val updated = current + AutoPlace(UUID.randomUUID().toString(), label.trim(), latitude, longitude, radius,
+        val place = AutoPlace(UUID.randomUUID().toString(), label.trim(), latitude, longitude, radius,
             address?.trim()?.takeIf { it.isNotEmpty() }, category?.takeIf { it in CATEGORIES } ?: NO_CATEGORY)
-        context.dataStore.edit { it[placesKey(owner)] = encode(updated) }
-        return updated
+        val saved = context.dataStore.edit { prefs ->
+            val current = savedPlaces(prefs, owner)
+            require(current.size < MAX) { "Puedes guardar hasta $MAX lugares. Quita uno para añadir otro." }
+            prefs[placesKey(owner)] = encode(current + place)
+        }
+        return savedPlaces(saved, owner)
     }
 
     /** An address found by the phone's geocoder, ready to be saved as a place. */
@@ -168,12 +178,13 @@ object AutoPlaces {
     }
 
     suspend fun remove(context: Context, owner: String, id: String): List<AutoPlace> {
-        val updated = places(context, owner).filterNot { it.id == id }
-        context.dataStore.edit { prefs ->
-            prefs[placesKey(owner)] = encode(updated)
+        val saved = context.dataStore.edit { prefs ->
+            prefs[placesKey(owner)] = encode(savedPlaces(prefs, owner).filterNot { it.id == id })
+            val key = insideKey(owner)
+            val remaining = prefs[key]?.split(',').orEmpty().filter { it.isNotBlank() && it != id }
+            if (remaining.isEmpty()) prefs.remove(key) else prefs[key] = remaining.joinToString(",")
         }
-        setInside(context, owner, inside(context, owner) - id)
-        return updated
+        return savedPlaces(saved, owner)
     }
 
     private fun pendingIntent(context: Context): PendingIntent {
@@ -205,8 +216,13 @@ object AutoPlaces {
             .onFailure { android.util.Log.w("AutoPlaces", "Geofences not registered (${it.javaClass.simpleName})") }
     }
 
-    /** After a reboot or an update the system forgets the geofences; the cached account says whose to restore. */
-    suspend fun restore(context: Context) = register(context, WidgetStore.data(context)?.owner)
+    /** Re-register the signed-in account's saved places after Android replaces the package or reboots. */
+    suspend fun restore(context: Context) {
+        val auth = SupabaseClientProvider.client.auth
+        auth.awaitInitialization()
+        val owner = auth.accountId() ?: return
+        register(context, owner)
+    }
 
     /** A precise fix, to save a place where the phone is now. */
     suspend fun currentLocation(context: Context): Location? = locate(context, Priority.PRIORITY_HIGH_ACCURACY, maxAgeMs = 0)
@@ -351,10 +367,9 @@ object AutoPlaces {
      * and often no network (the phone switching between Wi-Fi and mobile data), lost it for good.
      */
     internal suspend fun handle(context: Context, entering: Boolean, placeIds: List<String>) {
-        val owner = WidgetStore.data(context)?.owner ?: SupabaseClientProvider.client.auth.let { auth ->
-            auth.awaitInitialization()
-            auth.accountId()
-        } ?: return
+        val auth = SupabaseClientProvider.client.auth
+        auth.awaitInitialization()
+        val owner = auth.accountId() ?: return
         val places = places(context, owner)
         val place = places.firstOrNull { it.id in placeIds } ?: return
         val previous = inside(context, owner) - placeIds.toSet()
