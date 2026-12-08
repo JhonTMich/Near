@@ -53,6 +53,25 @@ class AccountUiTest {
         }
     }
 
+    @Test fun startShowsProgressUntilTheLoginOrAccountIsReady() {
+        val snapshot = mutableStateOf(AccountState())
+        compose.setContent { NearTheme { AccountContent(snapshot.value, object : AccountActions {}) } }
+
+        compose.onNodeWithText("Abriendo Near…").assertIsDisplayed()
+        compose.onNodeWithText("Qué bueno verte.").assertDoesNotExist()
+
+        compose.runOnIdle { snapshot.value = AccountState(initializing = false) }
+        compose.onNodeWithText("Abriendo Near…").assertDoesNotExist()
+        compose.onNodeWithText("Qué bueno verte.").assertIsDisplayed()
+
+        compose.runOnIdle { snapshot.value = AccountState(initializing = false, signedIn = true) }
+        compose.onNodeWithText("Cargando tu perfil…").assertIsDisplayed()
+
+        compose.runOnIdle { snapshot.value = state }
+        compose.onNodeWithText("Cargando tu perfil…").assertDoesNotExist()
+        compose.onNodeWithTag("near-heading-Hoy").assertIsDisplayed()
+    }
+
     @Test fun brandScreensAcrossNavigationAndAppearance() {
         val morning = schedule.copy(startTime = "09:00", endTime = "11:00")
         val afternoon = schedule.copy(id = "afternoon", startTime = "14:00", endTime = "15:00", title = "Gimnasio")
@@ -150,6 +169,51 @@ class AccountUiTest {
         compose.runOnIdle { snapshot.value = snapshot.value.copy(peopleSchedulesFresh = false) }
         compose.onNodeWithText("Datos desactualizados", substring = false).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Sin actividades programadas").assertDoesNotExist()
+    }
+
+    @Test fun todayShowsConnectedPeopleAndRespectsTheStatusesTheyShare() {
+        val worker = AccountProfile("worker", "Bruno")
+        val student = AccountProfile("student", "Carla")
+        val privatePerson = AccountProfile("private", "Diego")
+        val outsider = AccountProfile("outsider", "Elena")
+        val people = listOf(other, worker, student, privatePerson)
+        val start = now.minusHours(1).toLocalDateTime().withSecond(0).withNano(0)
+        val end = start.plusHours(2)
+        val active = schedule.copy(dayOfWeek = start.dayOfWeek.value, startTime = start.toLocalTime().toString(),
+            endTime = end.toLocalTime().toString(), endsNextDay = start.toLocalDate() != end.toLocalDate())
+        val snapshot = state.copy(
+            profiles = listOf(own, outsider) + people,
+            connections = people.map { PersonConnection("link-${it.id}", own.id, it.id) },
+            preferences = listOf(ConnectionPreference("link-${other.id}", own.id, nickname = "Ani")),
+            selectedPerson = null,
+            othersSchedules = listOf(
+                active.copy(id = "work", userId = worker.id, category = "work"),
+                active.copy(id = "class", userId = student.id),
+                active.copy(id = "private-class", userId = privatePerson.id)
+            ),
+            incomingVisibility = people.associate { it.id to ConnectionVisibility(it.id, it != privatePerson, it != privatePerson) }
+        )
+        var opened: AccountProfile? = null
+        show(object : AccountActions {
+            override fun selectPerson(profile: AccountProfile) { opened = profile }
+        }, snapshot)
+        val row = compose.onNodeWithTag("near-today-people")
+        compose.onNodeWithTag("near-heading-Hoy").assertIsDisplayed()
+        row.assertIsDisplayed()
+        compose.onNode(hasText("Ani") and hasText("Libre")).assertIsDisplayed()
+        row.performScrollToKey(worker.id)
+        compose.onNode(hasText("Bruno") and hasText("Trabajando")).assertIsDisplayed()
+        row.performScrollToKey(student.id)
+        val studentStatus = compose.onNode(hasText("Carla") and hasText("Clase"))
+        studentStatus.assertIsDisplayed()
+        row.performScrollToKey(privatePerson.id)
+        compose.onNode(hasText("Diego") and hasText("Sin estado")).assertIsDisplayed()
+        compose.onNodeWithText("Elena").assertDoesNotExist()
+
+        row.performScrollToKey(student.id)
+        studentStatus.performClick()
+        compose.onNodeWithTag("near-heading-Personas").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(student, opened) }
     }
 
     @Test fun manualStatusIsVisibleDuringClassAndCanBeChanged() {

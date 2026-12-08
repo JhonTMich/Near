@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -140,9 +141,14 @@ fun AccountContent(state: AccountState, actions: AccountActions,
     updates: UpdateState = UpdateState(), onCheckUpdates: () -> Unit = {}, onInstallUpdate: () -> Unit = {}) {
     if (state.initializing) {
         Box(Modifier.fillMaxSize().background(AppBackground), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 BrandMark(Modifier.size(88.dp))
-                CircularProgressIndicator(Modifier.size(24.dp), color = BrandAccent, strokeWidth = 2.dp)
+                Text("Abriendo Near…", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(
+                    modifier = Modifier.width(96.dp),
+                    color = BrandAccent,
+                    trackColor = InnerBg
+                )
             }
         }
         return
@@ -223,13 +229,21 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                 if (!state.signedIn) LoginForm(state, actions, viewport)
                 else if (state.profile == null) {
                     Panel {
-                        if (!state.syncIssue) Text("Cargando tu perfil…", color = TextSecondary)
+                        if (!state.syncIssue) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Cargando tu perfil…", color = TextSecondary)
+                            }
+                        }
                         OutlinedButton(onClick = actions::logout, enabled = !state.busy) { Text("Cerrar sesión") }
                     }
                 }
                 else if (state.profile.needsProfile) CompleteProfile(state, actions)
                 else when (activeTab) {
-                    "Mi día" -> MyDay(state, actions, onOpenSchedule = { tab = "Horario" })
+                    "Mi día" -> MyDay(state, actions, onOpenSchedule = { tab = "Horario" }, onOpenPerson = { person ->
+                        actions.selectPerson(person)
+                        tab = "Personas"
+                    })
                     "Horario" -> ScheduleManager(state, actions)
                     "Personas" -> People(state, actions)
                     else -> AccountProfilePanel(state, actions, updates, onCheckUpdates, onInstallUpdate)
@@ -312,8 +326,8 @@ private fun resendSecondsLeft(sentAt: Long?): Int {
 private fun countdown(seconds: Int) = "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
 
 @Composable
-private fun PageHeading(eyebrow: String, title: String, subtitle: String, trailing: String? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun PageHeading(eyebrow: String, title: String, subtitle: String, trailing: String? = null, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (eyebrow.isNotBlank()) Eyebrow(eyebrow, color = MaterialTheme.colorScheme.primary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).testTag("near-heading-$title").semantics { heading() },
@@ -518,8 +532,9 @@ private fun profileClock(zone: ZoneId): ZonedDateTime {
 }
 
 @Composable
-private fun contactStatus(person: AccountProfile, state: AccountState,
-    schedules: List<ScheduleDto> = state.personSchedules, statuses: List<StatusOverrideDto> = state.personStatuses): UserCurrentStatus {
+internal fun contactStatus(person: AccountProfile, state: AccountState,
+    schedules: List<ScheduleDto> = state.personSchedules, statuses: List<StatusOverrideDto> = state.personStatuses,
+    at: Instant? = null): UserCurrentStatus {
     val visibility = state.incomingVisibility[person.id]
         ?: return UserCurrentStatus.Error("Datos desactualizados. Actualiza para ver qué comparte.", person.displayName)
     if (!visibility.sharesSchedule && !visibility.sharesStatus) {
@@ -529,7 +544,8 @@ private fun contactStatus(person: AccountProfile, state: AccountState,
         (visibility.sharesStatus && !state.peopleStatusesFresh)) {
         return UserCurrentStatus.Error("Datos desactualizados. Actualiza para ver su actividad.", person.displayName)
     }
-    val now = profileClock(person.zone())
+    val zone = person.zone()
+    val now = at?.atZone(zone) ?: profileClock(zone)
     val status = StatusRepository.calculateStatus(person.displayName,
         schedules.takeIf { visibility.sharesSchedule }.orEmpty(),
         statuses.takeIf { visibility.sharesStatus }.orEmpty(), now.dayOfWeek.value, now)
@@ -538,8 +554,38 @@ private fun contactStatus(person: AccountProfile, state: AccountState,
     } else status
 }
 
+private fun connectedPeople(state: AccountState): List<AccountProfile> =
+    state.profiles.filter { state.controls.forPerson(it.id) != null }
+        .sortedBy { state.controls.nameOf(it).lowercase() }
+
 @Composable
-private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: () -> Unit) {
+private fun TodayHeading(state: AccountState, now: ZonedDateTime, onOpenPerson: (AccountProfile) -> Unit) {
+    val date = now.format(DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Locale.forLanguageTag("es")))
+        .replaceFirstChar { it.titlecase() }
+    val people = connectedPeople(state)
+    if (people.isEmpty()) {
+        PageHeading("", "Hoy", date)
+        return
+    }
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 320.dp && fontScale <= 1.25f) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PageHeading("", "Hoy", date, modifier = Modifier.weight(1f))
+                TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.weight(1.15f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PageHeading("", "Hoy", date)
+                TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: () -> Unit,
+    onOpenPerson: (AccountProfile) -> Unit) {
     var editStatus by rememberSaveable { mutableStateOf(false) }
     val profile = state.profile
     val now = profileClock(profile?.zone() ?: ZoneId.systemDefault())
@@ -551,8 +597,7 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         today.firstOrNull { it.schedule.id == current.currentSchedule.id && !now.isBefore(it.window.start) && now.isBefore(it.window.end) }
     }?.takeIf { com.example.findme.domain.model.EndEarly.change(it, now) != null }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
-    PageHeading("", "Hoy", now.format(DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Locale.forLanguageTag("es")))
-        .replaceFirstChar { it.titlecase() })
+    TodayHeading(state, now, onOpenPerson)
     status?.let { current ->
         val title = when (current) {
             is UserCurrentStatus.FreeTime -> "Estoy libre"
@@ -1520,9 +1565,7 @@ private fun People(state: AccountState, actions: AccountActions) {
     PageHeading("", "Personas", "", trailing = state.lastSync?.let { updated ->
         "Actualizado ${updated.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))}"
     })
-    val people = state.connections.mapNotNull { connection ->
-        state.profiles.find { it.id == connection.otherPerson(state.profile?.id.orEmpty()) }
-    }.sortedBy { controls.nameOf(it).lowercase() }
+    val people = connectedPeople(state)
     val pendingFollowers = state.scheduleFollowRequests.orEmpty()
         .filter { it.leaderId == state.profile?.id && !it.approved }
         .map { it.followerId }.toSet()

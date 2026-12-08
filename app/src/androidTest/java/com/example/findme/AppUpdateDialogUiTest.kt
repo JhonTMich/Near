@@ -13,6 +13,7 @@ import com.example.findme.ui.components.AppUpdateDialog
 import com.example.findme.ui.screen.UpdateState
 import com.example.findme.data.local.AppTheme
 import com.example.findme.ui.theme.NearTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -49,6 +50,7 @@ class AppUpdateDialogUiTest {
         val more = hasText("Ver 1 más")
         val lastNews = hasText("Puedes cancelar un plan aceptado desde Personas u Horario")
         val newsList = compose.onNode(hasScrollToIndexAction())
+        val originalActions = compose.onNodeWithText("Más tarde").fetchSemanticsNode().boundsInRoot
         newsList.performScrollToNode(more)
         compose.onNode(more).performClick()
         newsList.performScrollToNode(lastNews)
@@ -57,6 +59,30 @@ class AppUpdateDialogUiTest {
         compose.onNodeWithText("Se quitan las actividades de ambos").assertIsDisplayed()
         compose.onNodeWithText("Actualizar ahora").assertIsDisplayed()
         compose.onNodeWithText("Más tarde").assertIsDisplayed()
+        assertEquals(originalActions, compose.onNodeWithText("Más tarde").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun expandingAndCollapsingADetailKeepsTheDialogAndButtonsInPlace() {
+        val headline = "Los widgets se actualizan"
+        val detail = "Los estados cambian al comenzar o terminar una actividad, incluso sin conexión"
+        val release = requireNotNull(state.release).copy(notes = ReleaseNotes.plain("- $headline: $detail."))
+        compose.setContent { NearTheme { AppUpdateDialog(state.copy(release = release), {}, {}, {}) } }
+
+        val dialog = compose.onNode(isDialog())
+        val header = compose.onNodeWithText("Near 1.9.5")
+        val update = compose.onNodeWithText("Actualizar ahora")
+        val later = compose.onNodeWithText("Más tarde")
+        val fixedNodes = listOf(dialog, header, update, later, compose.onNode(hasScrollToIndexAction()))
+        val initialBounds = fixedNodes.map { it.fetchSemanticsNode().boundsInRoot }
+        val note = compose.onNodeWithText(headline)
+
+        note.performClick()
+        compose.onNodeWithText(detail).assertIsDisplayed()
+        assertEquals(initialBounds, fixedNodes.map { it.fetchSemanticsNode().boundsInRoot })
+
+        note.performClick()
+        compose.onNodeWithText(detail).assertDoesNotExist()
+        assertEquals(initialBounds, fixedNodes.map { it.fetchSemanticsNode().boundsInRoot })
     }
 
     @Test fun lightThemeAndDownload() {
