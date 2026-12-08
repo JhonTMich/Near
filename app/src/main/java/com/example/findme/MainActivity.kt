@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import com.example.findme.ui.screen.account.AccountScreen
 import com.example.findme.ui.screen.account.AccountViewModel
 import androidx.compose.ui.Modifier
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.findme.ui.components.AppUpdateDialog
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         receiveConfirmation(intent)
         com.example.findme.util.NotificationHelper.createNotificationChannel(this)

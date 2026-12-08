@@ -141,9 +141,14 @@ fun AccountContent(state: AccountState, actions: AccountActions,
     updates: UpdateState = UpdateState(), onCheckUpdates: () -> Unit = {}, onInstallUpdate: () -> Unit = {}) {
     if (state.initializing) {
         Box(Modifier.fillMaxSize().background(AppBackground), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 BrandMark(Modifier.size(88.dp))
-                CircularProgressIndicator(Modifier.size(24.dp), color = BrandAccent, strokeWidth = 2.dp)
+                Text("Abriendo Near…", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(
+                    modifier = Modifier.width(96.dp),
+                    color = BrandAccent,
+                    trackColor = InnerBg
+                )
             }
         }
         return
@@ -224,7 +229,12 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                 if (!state.signedIn) LoginForm(state, actions, viewport)
                 else if (state.profile == null) {
                     Panel {
-                        if (!state.syncIssue) Text("Cargando tu perfil…", color = TextSecondary)
+                        if (!state.syncIssue) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Cargando tu perfil…", color = TextSecondary)
+                            }
+                        }
                         OutlinedButton(onClick = actions::logout, enabled = !state.busy) { Text("Cerrar sesión") }
                     }
                 }
