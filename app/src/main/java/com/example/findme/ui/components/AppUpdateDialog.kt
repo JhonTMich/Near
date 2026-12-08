@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,7 +85,8 @@ private fun Header(version: String, subtitle: String) {
 private fun News(items: List<ReleaseNotes.Item>, modifier: Modifier) {
     var all by rememberSaveable { mutableStateOf(false) }
     val shown = if (all) items.size else items.size.coerceAtMost(SHOWN_ITEMS)
-    LazyColumn(modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    // Keep the viewport independent of the rows' heights. The parent reserves room for the buttons.
+    LazyColumn(modifier.fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         items(count = shown, key = { it }) { index -> NewsRow(items[index], index) }
         if (shown < items.size) item(key = "more") {
@@ -99,7 +99,6 @@ private fun News(items: List<ReleaseNotes.Item>, modifier: Modifier) {
 private fun NewsRow(item: ReleaseNotes.Item, index: Int) {
     var open by rememberSaveable(item.headline) { mutableStateOf(false) }
     val (icon, tint) = look(item.headline + " " + item.detail.orEmpty(), index)
-    val turn by animateFloatAsState(if (open) 180f else 0f, tween(200), label = "newsChevron")
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(InnerBg)
         .then(if (item.detail != null) Modifier.clickable { open = !open } else Modifier)
         .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -111,8 +110,12 @@ private fun NewsRow(item: ReleaseNotes.Item, index: Int) {
                 Text(item.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
-        if (item.detail != null) Icon(Icons.Default.ExpandMore, if (open) "Ver menos" else "Ver más",
-            tint = TextMuted, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn })
+        if (item.detail != null) Icon(
+            if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            if (open) "Ver menos" else "Ver más",
+            tint = TextMuted,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
