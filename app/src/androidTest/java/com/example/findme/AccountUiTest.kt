@@ -53,6 +53,25 @@ class AccountUiTest {
         }
     }
 
+    @Test fun startShowsProgressUntilTheLoginOrAccountIsReady() {
+        val snapshot = mutableStateOf(AccountState())
+        compose.setContent { NearTheme { AccountContent(snapshot.value, object : AccountActions {}) } }
+
+        compose.onNodeWithText("Abriendo Near…").assertIsDisplayed()
+        compose.onNodeWithText("Qué bueno verte.").assertDoesNotExist()
+
+        compose.runOnIdle { snapshot.value = AccountState(initializing = false) }
+        compose.onNodeWithText("Abriendo Near…").assertDoesNotExist()
+        compose.onNodeWithText("Qué bueno verte.").assertIsDisplayed()
+
+        compose.runOnIdle { snapshot.value = AccountState(initializing = false, signedIn = true) }
+        compose.onNodeWithText("Cargando tu perfil…").assertIsDisplayed()
+
+        compose.runOnIdle { snapshot.value = state }
+        compose.onNodeWithText("Cargando tu perfil…").assertDoesNotExist()
+        compose.onNodeWithTag("near-heading-Hoy").assertIsDisplayed()
+    }
+
     @Test fun brandScreensAcrossNavigationAndAppearance() {
         val morning = schedule.copy(startTime = "09:00", endTime = "11:00")
         val afternoon = schedule.copy(id = "afternoon", startTime = "14:00", endTime = "15:00", title = "Gimnasio")
