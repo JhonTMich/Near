@@ -4,6 +4,7 @@ import com.example.findme.data.model.AccountProfile
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
 import com.example.findme.widget.PeopleRows
+import com.example.findme.widget.PeopleWidgetLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,10 +27,11 @@ class PeopleRowsTest {
         assertEquals("Libre", rows[2].title)
     }
 
-    @Test fun capacityFollowsTheHeight() {
-        assertEquals(1, PeopleRows.capacity(110f, 1f))
-        assertEquals(3, PeopleRows.capacity(190f, 1f))
-        assertEquals(2, PeopleRows.capacity(190f, 1.3f))
-        assertEquals(6, PeopleRows.capacity(900f, 1f))
+    @Test fun compactWidgetShowsUpToTwoPeopleDependingOnAvailableHeightAndFontScale() {
+        assertEquals(1, PeopleWidgetLayout(1f).capacity(100f))
+        assertEquals(2, PeopleWidgetLayout(1f).capacity(110f))
+        assertEquals(1, PeopleWidgetLayout(1.3f).capacity(110f))
+        assertEquals(2, PeopleWidgetLayout(1.3f).capacity(150f))
+        assertEquals(2, PeopleWidgetLayout(1f).capacity(900f))
     }
 }

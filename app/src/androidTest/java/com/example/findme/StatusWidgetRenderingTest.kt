@@ -1,11 +1,17 @@
 package com.example.findme
 
 import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -22,12 +28,14 @@ import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
 import com.example.findme.widget.ConnectionWidget
 import com.example.findme.widget.PeopleWidget
+import com.example.findme.widget.PeopleWidgetReceiver
 import com.example.findme.widget.WidgetStore
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -123,10 +131,64 @@ class StatusWidgetRenderingTest {
         }
     }
 
+    @Test fun compactPeopleWidgetFitsTwoSeparatedCardsAndAnOverflowCount() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val target = instrumentation.targetContext
+        val context = target.createConfigurationContext(Configuration(target.resources.configuration).apply { fontScale = 1f })
+        val keys = listOf(WidgetStore.cacheKey, WidgetStore.errorKey)
+        val original = context.dataStore.data.first()
+        val now = Instant.parse("2026-12-14T14:00:00Z")
+        val first = "Ana María Fernández Valdez"
+        val activity = "Clases de laboratorio de materiales"
+        val info = AppWidgetManager.getInstance(context).installedProviders.single {
+            it.provider.className == PeopleWidgetReceiver::class.java.name
+        }
+        assertEquals(AppWidgetProviderInfo.RESIZE_NONE, info.resizeMode)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertEquals(2, info.targetCellWidth)
+            assertEquals(2, info.targetCellHeight)
+        }
+        try {
+            WidgetStore.publish(context, "widget-test-owner", listOf(
+                AccountProfile("widget-test-owner", "Yo", "UTC"),
+                AccountProfile("ana", first, "UTC"),
+                AccountProfile("beto", "Beto", "UTC"),
+                AccountProfile("carla", "Carla", "UTC"),
+            ), listOf(ScheduleDto("class", "ana", 1, "14:00", "15:00", activity, "")), emptyList())
+
+            val views = PeopleWidget { now }.compose(context, id = AppWidgetId(-100005), size = DpSize(110.dp, 110.dp))
+            instrumentation.runOnMainSync {
+                val side = (110 * context.resources.displayMetrics.density).toInt()
+                val host = FrameLayout(context)
+                val preview = RemoteViews(context.packageName, R.layout.widget_people_preview).apply(context, host)
+                assertTrue(allText(preview).contains("Tu gente"))
+                host.addView(views.apply(context, host))
+                val spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY)
+                host.measure(spec, spec)
+                host.layout(0, 0, side, side)
+                val labels = textViews(host).associateBy { it.text.toString() }
+                assertTrue("Only two contacts fit", "Carla" !in labels)
+                val bounds = listOf("Tu gente", first, activity, "Beto", "Libre", "+1").map { label ->
+                    val view = checkNotNull(labels[label]) { "Missing $label" }
+                    Rect(0, 0, view.width, view.height).also { rect ->
+                        host.offsetDescendantRectToMyCoords(view, rect)
+                        assertTrue("$label has visible bounds: $rect", rect.top >= 0 && rect.bottom <= side && !rect.isEmpty)
+                    }
+                }
+                assertTrue("Text stays in its own row: $bounds", bounds.zipWithNext().all { (a, b) -> a.bottom <= b.top })
+            }
+        } finally {
+            context.dataStore.edit { prefs -> keys.forEach { key ->
+                original[key]?.let { prefs[key] = it } ?: prefs.remove(key)
+            } }
+        }
+    }
+
     private data class RenderCase(val id: androidx.glance.GlanceId, val size: DpSize, val expected: String, val filename: String)
-    private fun allText(view: View): String = when (view) {
-        is TextView -> view.text.toString()
-        is ViewGroup -> (0 until view.childCount).joinToString(" ") { allText(view.getChildAt(it)) }
-        else -> ""
+    private fun allText(view: View): String = textViews(view).joinToString(" ") { it.text }
+    private fun textViews(view: View): List<TextView> = when (view) {
+        is TextView -> listOf(view)
+        is ViewGroup -> (0 until view.childCount).flatMap { textViews(view.getChildAt(it)) }
+        else -> emptyList()
     }
 }

@@ -92,11 +92,14 @@ object WidgetStore {
         if (repo.auth.currentUserOrNull()?.id == owner) publish(context, owner, people, activities, overrides, requestedAt) { repo.auth.currentUserOrNull()?.id == owner }
     }
 
-    internal fun freshnessLabel(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String {
-        if (failed || syncedAt <= 0) return "Sin actualizar"
+    internal fun freshnessLabel(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String =
+        syncTime(syncedAt, failed, now, zone)?.let { "Actualizado $it" } ?: "Sin actualizar"
+
+    internal fun syncTime(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String? {
+        if (failed || syncedAt <= 0) return null
         val lastSync = Instant.ofEpochMilli(syncedAt).atZone(zone)
         val pattern = if (lastSync.toLocalDate() == now.atZone(zone).toLocalDate()) "HH:mm" else "dd/MM HH:mm"
-        return "Actualizado ${lastSync.format(DateTimeFormatter.ofPattern(pattern))}"
+        return lastSync.format(DateTimeFormatter.ofPattern(pattern))
     }
 
     suspend fun select(context: Context, id: Int, owner: String, person: String) {
