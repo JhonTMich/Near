@@ -262,7 +262,12 @@ class AccountRepository {
     }
 
     /** Own pauses and those of people who share their schedule; RLS decides. */
-    suspend fun pauses() = client.postgrest["schedule_pauses"].select().decodeList<SchedulePause>()
+    suspend fun pauses(): List<SchedulePause> = try {
+        client.postgrest["schedule_pauses"].select().decodeList<SchedulePause>()
+    } catch (error: PostgrestRestException) {
+        if (error.code != "PGRST205" && error.code != "42P01") throw error
+        emptyList()
+    }
 
     suspend fun addPause(title: String, start: String, end: String): SchedulePause =
         client.postgrest["schedule_pauses"].insert(buildJsonObject {

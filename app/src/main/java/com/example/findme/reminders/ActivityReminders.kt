@@ -15,6 +15,7 @@ import com.example.findme.domain.model.formatScheduleTime
 import com.example.findme.domain.model.nextOccurrence
 import com.example.findme.places.AutoPlaces
 import com.example.findme.util.NotificationHelper
+import com.example.findme.widget.GlanceWidgetWorker
 import com.example.findme.widget.NearWidgets
 import com.example.findme.widget.WidgetStore
 import kotlinx.coroutines.CoroutineScope
@@ -191,6 +192,12 @@ class RemindersRescheduleReceiver : BroadcastReceiver() {
                     val app = context.applicationContext
                     val replacing = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
                     if (replacing || intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                        if (NearWidgets.anyPlaced(app)) {
+                            runCatching {
+                                GlanceWidgetWorker.ensurePeriodicUpdate(app)
+                                GlanceWidgetWorker.enqueueRefresh(app)
+                            }.onFailure { android.util.Log.w("ActivityReminders", "Could not restart widget sync", it) }
+                        }
                         launch {
                             withTimeoutOrNull(8_000) {
                                 runCatching { AutoPlaces.restore(app) }

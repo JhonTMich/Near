@@ -21,8 +21,14 @@ object PeopleRows {
             statuses.filter { it.userId == person.id }, now.atZone(zone))
         PersonRow(person.id, person.displayName, status.label, status.title, status.scene, !status.free)
     }.sortedWith(compareBy<PersonRow>({ !it.busy }, { it.name.lowercase() }))
+}
 
-    /** How many rows fit: a 48dp header and about 46dp per person, at the system font scale. */
-    fun capacity(heightDp: Float, fontScale: Float): Int =
-        ((heightDp - 48f) / (46f * fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 6)
+internal class PeopleWidgetLayout(fontScale: Float) {
+    private val scale = fontScale.coerceAtLeast(1f)
+    val headerHeight = maxOf(26f, 18f * scale)
+    val rowHeight = 28f * scale
+    val footerHeight = 13f * scale
+
+    // Leave room for the outer padding, the gap below the header, and space between rows.
+    fun capacity(height: Float): Int = if (height >= 15f + headerHeight + 2 * rowHeight + footerHeight) 2 else 1
 }

@@ -6,6 +6,7 @@ import com.example.findme.data.network.SupabaseClientProvider
 import com.example.findme.data.network.accountId
 import io.github.jan.supabase.auth.auth
 import com.example.findme.util.NotificationHelper
+import com.example.findme.widget.GlanceWidgetWorker
 import com.example.findme.widget.WidgetStore
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -30,12 +31,10 @@ class NearMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // Runs on a background thread with a short time budget.
-        runBlocking { withTimeoutOrNull(8_000) { show(applicationContext, message.data) } }
-        // A status, activity, plan or schedule changed on the server: bring the cache (widgets, reminders)
-        // up to date now, also when this alert is switched off, instead of waiting until Near is opened.
+        // Queue the refresh before resolving the alert, while the push can still expedite the work.
         if (message.data["type"] != null && message.data["type"] != "message")
-            runCatching { com.example.findme.widget.GlanceWidgetWorker.enqueueRefresh(applicationContext, latest = true) }
+            runCatching { GlanceWidgetWorker.enqueueRefresh(applicationContext, latest = true) }
+        runBlocking { withTimeoutOrNull(8_000) { show(applicationContext, message.data) } }
     }
 
     companion object {
