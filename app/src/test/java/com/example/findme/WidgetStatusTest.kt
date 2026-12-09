@@ -2,7 +2,10 @@ package com.example.findme
 
 import com.example.findme.data.model.AccountProfile
 import com.example.findme.data.model.ScheduleDto
+import com.example.findme.data.model.SchedulePause
 import com.example.findme.data.model.StatusOverrideDto
+import com.example.findme.domain.model.withPauses
+import com.example.findme.widget.PeopleRows
 import com.example.findme.widget.WidgetBoundaryAlarm
 import com.example.findme.widget.WidgetData
 import com.example.findme.widget.WidgetScene
@@ -10,6 +13,7 @@ import com.example.findme.widget.WidgetStore
 import com.example.findme.widget.sceneForSharedStatus
 import com.example.findme.widget.streetStatus
 import com.example.findme.widget.widgetStatus
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.ZonedDateTime
@@ -59,6 +63,25 @@ class WidgetStatusTest {
         val data = WidgetData("me", listOf(AccountProfile("me", "Yo", "America/Lima")), listOf(next), listOf(manual, inactive))
         assertEquals(expiry, WidgetBoundaryAlarm.nextBoundary(data, now.toInstant()))
         assertEquals(now.plusHours(2).toInstant(), WidgetBoundaryAlarm.nextBoundary(data, expiry))
+    }
+
+    @Test fun bothWidgetsRespectSavedPausesWithoutOpeningNear() {
+        val later = lesson.copy(id = "later", dayOfWeek = 2)
+        val contactLesson = lesson.copy(id = "contact-class", userId = "contact")
+        val profiles = listOf(AccountProfile("me", "Yo", "America/Lima"), AccountProfile("contact", "Ana", "America/Lima"))
+        val date = now.toLocalDate().toString()
+        val pauses = profiles.map { SchedulePause(userId = it.id, title = "Feriado", startDate = date, endDate = date) }
+        val schedules = listOf(lesson, later, contactLesson).withPauses(pauses)
+        val cache = Json.encodeToString(WidgetData.serializer(), WidgetData("me", profiles, schedules, emptyList()))
+        val data = checkNotNull(WidgetStore.decode(cache))
+
+        val own = widgetStatus("Yo", data.schedules.filter { it.userId == data.owner }, data.statuses, now)
+        assertTrue(own.free)
+        assertTrue(own.next.contains("mañana"))
+        val contact = PeopleRows.build(data.owner, data.profiles, data.schedules, data.statuses, now.toInstant()).single()
+        assertEquals("Libre", contact.title)
+        assertFalse(contact.busy)
+        assertEquals(now.plusDays(1).withHour(9).toInstant(), WidgetBoundaryAlarm.nextBoundary(data, now.toInstant()))
     }
 
     @Test fun manualStatusWinsUntilItsExactExpiry() {

@@ -27,30 +27,14 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.example.findme.data.local.dataStore
 import kotlinx.coroutines.flow.first
+import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-class ConnectionWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = ConnectionWidget()
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        super.onUpdate(context, appWidgetManager, appWidgetIds)
-        GlanceWidgetWorker.enqueuePeriodicUpdate(context)
-        GlanceWidgetWorker.enqueueRefresh(context)
-    }
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        // The people widget shares the same work; stop it only when neither kind is left.
-        NearWidgets.cancelWorkIfNoneLeft(context)
-    }
-    override fun onEnabled(context: Context) {
-        super.onEnabled(context)
-        GlanceWidgetWorker.enqueuePeriodicUpdate(context)
-        GlanceWidgetWorker.enqueueRefresh(context)
-    }
-}
+class ConnectionWidgetReceiver : NearWidgetReceiver()
 
-class ConnectionWidget : GlanceAppWidget() {
+class ConnectionWidget(private val now: () -> Instant = Instant::now) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -65,7 +49,7 @@ class ConnectionWidget : GlanceAppWidget() {
             val personId = if (selected?.firstOrNull() == data?.owner) selected?.getOrNull(1)
                 else if (selected == null) legacyPerson ?: data?.owner else null
             val person = data?.profiles?.find { it.id == personId }
-            val now = ZonedDateTime.now(runCatching { ZoneId.of(person?.timezone) }.getOrDefault(ZoneId.systemDefault()))
+            val now = now().atZone(runCatching { ZoneId.of(person?.timezone) }.getOrDefault(ZoneId.systemDefault()))
             val state = person?.let { widgetStatus(it.displayName,
                 data.schedules.filter { row -> row.userId == it.id },
                 data.statuses.filter { row -> row.userId == it.id }, now) }
@@ -219,6 +203,6 @@ private data class WidgetPalette(
 
 class RefreshConnectionWidget : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        GlanceWidgetWorker.enqueueRefresh(context)
+        GlanceWidgetWorker.enqueueRefresh(context, latest = true)
     }
 }

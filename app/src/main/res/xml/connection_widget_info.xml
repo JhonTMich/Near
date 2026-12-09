@@ -21,6 +21,6 @@
     android:description="@string/status_widget_description"
     android:previewLayout="@layout/widget_status_preview"
     android:initialLayout="@layout/widget_status_preview"
-    android:updatePeriodMillis="0"
+    android:updatePeriodMillis="1800000"
     android:resizeMode="none"
     android:widgetCategory="home_screen" />

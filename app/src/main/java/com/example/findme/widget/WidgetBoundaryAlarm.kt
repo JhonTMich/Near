@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 
@@ -66,7 +67,7 @@ class WidgetBoundaryReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                NearWidgets.refreshClock(context.applicationContext)
+                withTimeoutOrNull(8_000) { NearWidgets.refreshClock(context.applicationContext) }
             } finally {
                 pending.finish()
             }

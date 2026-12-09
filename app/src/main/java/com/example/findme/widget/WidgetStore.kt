@@ -8,6 +8,7 @@ import com.example.findme.data.model.AccountProfile
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
 import com.example.findme.data.repository.AccountRepository
+import com.example.findme.domain.model.withPauses
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -83,18 +84,22 @@ object WidgetStore {
         val profiles = async { repo.profiles() }
         val schedules = async { repo.accessibleSchedules() }
         val statuses = async { repo.accessibleStatuses() }
+        val pauses = async { repo.pauses() }
         val people = profiles.await()
-        val activities = schedules.await()
+        val activities = schedules.await().withPauses(pauses.await())
         val overrides = statuses.await()
         // A request started before logout must never restore the previous account's data.
         if (repo.auth.currentUserOrNull()?.id == owner) publish(context, owner, people, activities, overrides, requestedAt) { repo.auth.currentUserOrNull()?.id == owner }
     }
 
-    internal fun freshnessLabel(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String {
-        if (failed || syncedAt <= 0) return "Sin actualizar"
+    internal fun freshnessLabel(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String =
+        syncTime(syncedAt, failed, now, zone)?.let { "Actualizado $it" } ?: "Sin actualizar"
+
+    internal fun syncTime(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String? {
+        if (failed || syncedAt <= 0) return null
         val lastSync = Instant.ofEpochMilli(syncedAt).atZone(zone)
         val pattern = if (lastSync.toLocalDate() == now.atZone(zone).toLocalDate()) "HH:mm" else "dd/MM HH:mm"
-        return "Actualizado ${lastSync.format(DateTimeFormatter.ofPattern(pattern))}"
+        return lastSync.format(DateTimeFormatter.ofPattern(pattern))
     }
 
     suspend fun select(context: Context, id: Int, owner: String, person: String) {
