@@ -18,8 +18,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.findme.data.local.dataStore
 import com.example.findme.data.model.AccountProfile
+import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
 import com.example.findme.widget.ConnectionWidget
+import com.example.findme.widget.PeopleWidget
 import com.example.findme.widget.WidgetStore
 import java.io.File
 import java.time.Instant
@@ -75,6 +77,43 @@ class StatusWidgetRenderingTest {
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
                     }
                     bitmap.recycle()
+                }
+            }
+        } finally {
+            context.dataStore.edit { prefs -> keys.forEach { key ->
+                original[key]?.let { prefs[key] = it } ?: prefs.remove(key)
+            } }
+        }
+    }
+
+    @Test fun bothWidgetsRedrawAtOrdinaryScheduleBoundariesWithTheSameData() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val ownId = AppWidgetId(-100003)
+        val peopleId = AppWidgetId(-100004)
+        val ownKey = WidgetStore.selectionKey(GlanceAppWidgetManager(context).getAppWidgetId(ownId))
+        val keys = listOf(WidgetStore.cacheKey, WidgetStore.errorKey, ownKey)
+        val original = context.dataStore.data.first()
+        val size = DpSize(276.dp, 180.dp)
+        val start = Instant.parse("2026-12-14T14:00:00Z")
+        try {
+            WidgetStore.publish(context, "widget-test-owner", listOf(
+                AccountProfile("widget-test-owner", "Yo", "America/Lima"),
+                AccountProfile("widget-test-person", "Ana", "UTC"),
+            ), listOf(
+                ScheduleDto("own", "widget-test-owner", 1, "09:00", "10:00", "Prácticas", "", "work"),
+                ScheduleDto("contact", "widget-test-person", 1, "14:00", "15:00", "Ensayo", "", "work"),
+            ), emptyList())
+            WidgetStore.select(context, GlanceAppWidgetManager(context).getAppWidgetId(ownId), "widget-test-owner", "widget-test-owner")
+
+            for ((instant, busy) in listOf(start.minusSeconds(1) to false, start to true, start.plusSeconds(3600) to false)) {
+                val own = ConnectionWidget { instant }.compose(context, id = ownId, size = size)
+                val people = PeopleWidget { instant }.compose(context, id = peopleId, size = size)
+                instrumentation.runOnMainSync {
+                    val ownText = allText(own.apply(context, FrameLayout(context)))
+                    val peopleText = allText(people.apply(context, FrameLayout(context)))
+                    assertTrue("Own status at $instant: $ownText", ownText.contains(if (busy) "Trabajando" else "Tiempo libre"))
+                    assertTrue("Contact status at $instant: $peopleText", peopleText.contains(if (busy) "Ensayo" else "Libre"))
                 }
             }
         } finally {

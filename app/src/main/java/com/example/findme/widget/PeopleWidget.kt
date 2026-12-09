@@ -1,6 +1,5 @@
 package com.example.findme.widget
 
-import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.collectAsState
@@ -26,26 +25,10 @@ import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
 
-class PeopleWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = PeopleWidget()
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        super.onUpdate(context, appWidgetManager, appWidgetIds)
-        GlanceWidgetWorker.enqueuePeriodicUpdate(context)
-        GlanceWidgetWorker.enqueueRefresh(context)
-    }
-    override fun onEnabled(context: Context) {
-        super.onEnabled(context)
-        GlanceWidgetWorker.enqueuePeriodicUpdate(context)
-        GlanceWidgetWorker.enqueueRefresh(context)
-    }
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        NearWidgets.cancelWorkIfNoneLeft(context)
-    }
-}
+class PeopleWidgetReceiver : NearWidgetReceiver()
 
 /** "Near · Tu gente": what each connected person is doing now, busy people first. */
-class PeopleWidget : GlanceAppWidget() {
+class PeopleWidget(private val now: () -> Instant = Instant::now) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -58,7 +41,7 @@ class PeopleWidget : GlanceAppWidget() {
                 SignedOutWidget(context, size.width.value, size.height.value)
                 return@provideContent
             }
-            val now = Instant.now()
+            val now = now()
             val rows = PeopleRows.build(data.owner, data.profiles, data.schedules, data.statuses, now)
             val freshness = WidgetStore.freshnessLabel(data.remoteSyncedAt, prefs[WidgetStore.errorKey] != null, now, ZoneId.systemDefault())
             val fontScale = context.resources.configuration.fontScale

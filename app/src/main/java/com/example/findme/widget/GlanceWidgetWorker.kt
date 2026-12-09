@@ -1,6 +1,7 @@
 package com.example.findme.widget
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.preferences.core.edit
 import androidx.work.*
 import com.example.findme.data.local.dataStore
@@ -50,11 +51,15 @@ class GlanceWidgetWorker(private val context: Context, params: WorkerParameters)
                 PeriodicWorkRequestBuilder<GlanceWidgetWorker>(15, TimeUnit.MINUTES)
                     .setInitialDelay(15, TimeUnit.MINUTES).build())
         }
-        /** [latest] replaces a refresh already running, so a change announced by a push is never skipped. */
+        /** [latest] gives manual refreshes and push updates priority over an earlier request. */
         fun enqueueRefresh(context: Context, latest: Boolean = false) {
+            val request = OneTimeWorkRequestBuilder<GlanceWidgetWorker>()
+            if (latest && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            }
             WorkManager.getInstance(context).enqueueUniqueWork("WidgetManualRefresh",
                 if (latest) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<GlanceWidgetWorker>().build())
+                request.build())
         }
     }
 }
