@@ -408,7 +408,8 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             // A reload that brought nothing new rewrites neither the cache nor the widget (and what hangs off it:
             // reminders, attendance), unless the last write is old enough for its sync time to matter.
             if (complete || previous != null) saveCurrentCache(onlyIfChanged = true)
-            if (remoteSchedules != null && remoteStatuses != null && remoteConnections != null && remoteProfiles != null) {
+            if (remoteSchedules != null && remotePauses != null && remoteStatuses != null &&
+                remoteConnections != null && remoteProfiles != null) {
                 publishWidgetSnapshot(remoteSync = true)
             }
             if (remoteSchedules != null && remoteStatuses != null && remotePreferences != null) updateStatusNotifications()

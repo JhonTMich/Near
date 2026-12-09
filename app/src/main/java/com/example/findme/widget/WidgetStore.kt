@@ -8,6 +8,7 @@ import com.example.findme.data.model.AccountProfile
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.data.model.StatusOverrideDto
 import com.example.findme.data.repository.AccountRepository
+import com.example.findme.domain.model.withPauses
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -83,8 +84,9 @@ object WidgetStore {
         val profiles = async { repo.profiles() }
         val schedules = async { repo.accessibleSchedules() }
         val statuses = async { repo.accessibleStatuses() }
+        val pauses = async { repo.pauses() }
         val people = profiles.await()
-        val activities = schedules.await()
+        val activities = schedules.await().withPauses(pauses.await())
         val overrides = statuses.await()
         // A request started before logout must never restore the previous account's data.
         if (repo.auth.currentUserOrNull()?.id == owner) publish(context, owner, people, activities, overrides, requestedAt) { repo.auth.currentUserOrNull()?.id == owner }
