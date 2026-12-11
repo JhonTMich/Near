@@ -67,6 +67,7 @@ data class AccountState(
     val schedules: List<ScheduleDto> = emptyList(),
     val savedScheduleDraftId: String? = null,
     val scheduleDrafts: List<ScheduleDraft> = emptyList(),
+    val protectedTime: List<ProtectedTime> = emptyList(),
     val statuses: List<StatusOverrideDto> = emptyList(),
     val connections: List<PersonConnection> = emptyList(),
     val profiles: List<AccountProfile> = emptyList(),
@@ -328,6 +329,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val pausesRequest = async { readSection("schedule pauses", repository::pauses) }
             val freeAlertsRequest = async { readSection("free alerts", repository::freeAlerts) }
             val plansRequest = async { readSection("plans", repository::plans) }
+            val protectedTimeRequest = async { readSection("protected time", repository::protectedTime) }
             val groupsRequest = async { readSection("groups", repository::groups) }
             val groupMembersRequest = async { readSection("group members", repository::groupMembers) }
             val remoteProfile = profileRequest.await()
@@ -343,6 +345,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val remotePauses = pausesRequest.await()
             val remoteFreeAlerts = freeAlertsRequest.await()
             val remotePlans = plansRequest.await()
+            val remoteProtectedTime = protectedTimeRequest.await()
             val remoteGroups = groupsRequest.await()
             val remoteGroupMembers = groupMembersRequest.await()
             if (repository.auth.currentUserOrNull()?.id != id) return@coroutineScope
@@ -390,6 +393,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 scheduleFollowRequests = remoteFollows,
                 freeAlerts = (remoteFreeAlerts ?: previous?.freeAlerts.orEmpty()).filter { it.targetId in peopleIds },
                 plans = (remotePlans ?: previous?.plans.orEmpty()).filter { it.senderId in peopleIds || it.recipientId in peopleIds },
+                protectedTime = remoteProtectedTime ?: previous?.protectedTime.orEmpty(),
                 groups = remoteGroups ?: previous?.groups.orEmpty(),
                 groupMembers = (remoteGroupMembers ?: previous?.groupMembers.orEmpty()).filter { it.memberId in peopleIds },
                 othersSchedules = schedules.filter { it.userId != id }, othersStatuses = statuses.filter { it.userId != id }, personSchedules = schedules.filter { it.userId == selected?.id },
@@ -640,6 +644,30 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         com.example.findme.widget.WidgetStore.clear(getApplication())
         forgetWrites()
     }
+    override fun addProtectedTime(draftId: String, day: Int, start: String, end: String) = perform {
+        require(day in 0..7 && java.time.LocalTime.parse(start) != java.time.LocalTime.parse(end)) {
+            "Elige un intervalo válido."
+        }
+        val owner = repository.userId()
+        val current = repository.protectedTime()
+        if (current.none { it.dayOfWeek == day &&
+                java.time.LocalTime.parse(it.startTime) == java.time.LocalTime.parse(start) &&
+                java.time.LocalTime.parse(it.endTime) == java.time.LocalTime.parse(end) }) {
+            repository.addProtectedTime(day, start, end)
+        }
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        val rows = repository.protectedTime()
+        _state.update { it.copy(protectedTime = rows, savedScheduleDraftId = draftId, notice = "Franja protegida.") }
+    }
+
+    override fun deleteProtectedTime(id: String) = perform {
+        val owner = repository.userId()
+        repository.deleteProtectedTime(id)
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        _state.update { old -> old.copy(protectedTime = old.protectedTime.filterNot { it.id == id },
+            notice = "Franja eliminada.") }
+    }
+
     override fun saveScheduleDraft(draft: ScheduleDraft) = perform(failure = "No se pudo guardar el borrador.") {
         val owner = repository.auth.accountId() ?: return@perform
         ScheduleDraftStore.save(getApplication(), owner, draft)

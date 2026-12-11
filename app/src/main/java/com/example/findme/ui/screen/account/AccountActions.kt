@@ -34,6 +34,8 @@ interface AccountActions {
     fun testAlarm() {}
     fun scheduleAlarmTest() {}
     fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {}
+    fun addProtectedTime(draftId: String, day: Int, start: String, end: String) {}
+    fun deleteProtectedTime(id: String) {}
     fun saveScheduleDraft(draft: com.example.findme.data.local.ScheduleDraft) {}
     fun discardScheduleDraft(id: String) {}
     fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) {}

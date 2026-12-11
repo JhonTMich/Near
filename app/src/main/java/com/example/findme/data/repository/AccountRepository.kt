@@ -221,6 +221,21 @@ class AccountRepository {
         }).decodeList<ScheduleDto>()
     }
 
+    suspend fun protectedTime(): List<com.example.findme.data.model.ProtectedTime> =
+        client.postgrest["protected_time"].select().decodeList()
+
+    suspend fun addProtectedTime(day: Int, start: String, end: String) {
+        client.postgrest["protected_time"].insert(buildJsonObject {
+            put("day_of_week", day)
+            put("start_time", start)
+            put("end_time", end)
+        })
+    }
+
+    suspend fun deleteProtectedTime(id: String) {
+        client.postgrest["protected_time"].delete { filter { eq("id", id) } }
+    }
+
     suspend fun sharedSchedulesForAvailability(contactId: String): SharedSchedules? {
         val params = buildJsonObject { put("contact_id", contactId) }
         val result = try {

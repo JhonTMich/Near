@@ -880,6 +880,46 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
 }
 
 @Composable
+private fun ProtectedTimeButton(state: AccountState, actions: AccountActions) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("Tiempo libre protegido") }
+    if (!open) return
+
+    val draftId = rememberSaveable { UUID.randomUUID().toString() }
+    var day by rememberSaveable { mutableIntStateOf(0) }
+    var start by rememberSaveable { mutableStateOf("22:00") }
+    var end by rememberSaveable { mutableStateOf("08:00") }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<ProtectedTime?>(null) }
+    val weekdayNames = listOf("Todos los días") + days
+    LaunchedEffect(state.busy, state.savedScheduleDraftId) {
+        if (submitting && !state.busy && state.savedScheduleDraftId == draftId) submitting = false
+    }
+    Sheet({ open = false }, "Tiempo libre protegido", "Near reserva estas horas al buscar coincidencias para quedar.") {
+        state.protectedTime.sortedWith(compareBy(ProtectedTime::dayOfWeek, ProtectedTime::startTime)).forEach { period ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(weekdayNames[period.dayOfWeek] + " · " + formatScheduleTime(period.startTime) +
+                    "–" + formatScheduleTime(period.endTime), Modifier.weight(1f))
+                TextButton(onClick = { deleting = period }, enabled = !state.busy) { Text("Quitar") }
+            }
+        }
+        ScheduleChoice("Días", weekdayNames.indices.toList(), day, { day = it }) { weekdayNames[it] }
+        TimeField(start, { start = it }, "Desde")
+        TimeField(end, { end = it }, "Hasta")
+        if (end < start) Text("La franja termina al día siguiente.", style = MaterialTheme.typography.bodySmall)
+        if (submitting) state.error?.let { FormProblem(it) }
+        Button(onClick = {
+            submitting = true
+            actions.addProtectedTime(draftId, day, start, end)
+        }, enabled = !state.busy && start != end, modifier = Modifier.fillMaxWidth()) { Text("Añadir franja") }
+    }
+    deleting?.let { period ->
+        Confirm("¿Quitar esta franja?", "Estas horas volverán a aparecer entre las sugerencias si están libres.",
+            { deleting = null }, { actions.deleteProtectedTime(period.id); deleting = null })
+    }
+}
+
+@Composable
 private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
@@ -896,6 +936,7 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     }
     val date = dates[day - 1]
     PageHeading("", "Horario", "")
+    ProtectedTimeButton(state, actions)
     WeeklyScheduleHeader(dates, day, onDaySelected = { day = it }, activities = week.map { it.size })
     val occurrences = week[day - 1]
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
