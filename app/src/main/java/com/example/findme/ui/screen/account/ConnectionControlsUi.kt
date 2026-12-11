@@ -3,6 +3,7 @@ package com.example.findme.ui.screen.account
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -74,7 +75,9 @@ internal fun ConnectionSettingsSheet(
     dismiss: () -> Unit
 ) {
     var nickname by rememberSaveable(person.id) { mutableStateOf(current.nickname.orEmpty()) }
-    var shareSchedule by rememberSaveable(person.id) { mutableStateOf(current.shareSchedule) }
+    var scheduleMode by rememberSaveable(person.id) {
+        mutableIntStateOf(if (current.availabilityOnly) 1 else if (current.shareSchedule) 0 else 2)
+    }
     var shareStatus by rememberSaveable(person.id) { mutableStateOf(current.shareStatus) }
     var muted by rememberSaveable(person.id) { mutableStateOf(current.muted) }
     var submitted by remember { mutableStateOf(false) }
@@ -90,13 +93,27 @@ internal fun ConnectionSettingsSheet(
                 placeholder = { Text(person.displayName) }, singleLine = true,
                 shape = FieldShape, modifier = Modifier.fillMaxWidth(), colors = nearTextFieldColors())
             Text("El apodo solo lo ves tú, en lugar de su nombre.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-            PreferenceSwitch("Compartir mi horario", "Si lo desactivas, esta persona deja de ver tus actividades.", shareSchedule) { shareSchedule = it }
+            Text("Qué compartes de tu horario", style = MaterialTheme.typography.titleSmall)
+            Column {
+                listOf("Horario completo", "Solo disponibilidad", "Horario privado").forEachIndexed { index, label ->
+                    Row(Modifier.fillMaxWidth().selectable(scheduleMode == index, role = Role.RadioButton,
+                        onClick = { scheduleMode = index }).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(scheduleMode == index, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label)
+                    }
+                }
+            }
+            if (scheduleMode == 1) Text("Tu contacto puede buscar huecos en común. Los títulos y lugares de tu horario quedan privados.",
+                color = TextSecondary, style = MaterialTheme.typography.bodySmall)
             PreferenceSwitch("Compartir mi estado", "Si lo desactivas, esta persona deja de ver tu estado compartido.", shareStatus) { shareStatus = it }
             PreferenceSwitch("Silenciar avisos", "No recibirás notificaciones de sus mensajes ni de sus cambios de estado.", muted) { muted = it }
             Button(onClick = {
                 submitted = true
                 actions.saveConnectionPreference(current.copy(nickname = nickname.trim().ifEmpty { null },
-                    shareSchedule = shareSchedule, shareStatus = shareStatus, muted = muted))
+                    shareSchedule = scheduleMode == 0, availabilityOnly = scheduleMode == 1,
+                    shareStatus = shareStatus, muted = muted))
             }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Guardar") }
             if (submitted) state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             TextButton(onClick = onDisconnect, enabled = !state.busy) {

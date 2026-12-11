@@ -34,6 +34,8 @@ interface AccountActions {
     fun testAlarm() {}
     fun scheduleAlarmTest() {}
     fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {}
+    fun addProtectedTime(draftId: String, day: Int, start: String, end: String) {}
+    fun deleteProtectedTime(id: String) {}
     fun saveScheduleDraft(draft: com.example.findme.data.local.ScheduleDraft) {}
     fun discardScheduleDraft(id: String) {}
     fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) {}
@@ -46,7 +48,12 @@ interface AccountActions {
     fun deletePause(id: String) {}
     fun notifyWhenFree(personId: String) {}
     fun cancelFreeAlert(personId: String) {}
+    fun createGroupPlanPoll(id: String, group: String, title: String, options: List<java.time.Instant>, duration: Int) {}
+    fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) {}
+    fun deleteGroupPlanPoll(id: String) {}
     fun proposePlan(draftId: String, personId: String, title: String, location: String, start: java.time.Instant, end: java.time.Instant) {}
+    fun proposePlanTime(draftId: String, id: String, start: java.time.Instant, end: java.time.Instant) {}
+    fun answerPlanTime(id: String, accept: Boolean, start: String, end: String) {}
     fun answerPlan(id: String, accept: Boolean) {}
     fun cancelPlan(id: String) {}
     /** Saves the phone's current location as a place that shares [label] on arrival. */
@@ -71,6 +78,8 @@ interface AccountActions {
     fun saveGroup(draftId: String, id: String?, name: String, members: Set<String>) {}
     fun deleteGroup(id: String) {}
     fun sendToGroup(groupId: String, message: QuickMessage) {}
+    fun saveQuickStatus(status: com.example.findme.data.local.QuickStatus) {}
+    fun deleteQuickStatus(text: String) {}
     fun setStatus(text: String, minutes: Long) {}
     fun clearStatus() {}
     fun invite() {}

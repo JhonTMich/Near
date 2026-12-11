@@ -26,14 +26,24 @@ private data class WeeklySpan(val start: Long, val end: Long) {
     fun overlaps(other: WeeklySpan) = start < other.end && other.start < end
 }
 
-private fun ScheduleDto.weeklySpans(): List<WeeklySpan> {
-    val dayStart = (dayOfWeek - 1) * DAY_NANOS
-    val start = dayStart + scheduleTimeNanos(startTime)
-    val end = dayStart + scheduleTimeNanos(endTime) + if (endsNextDay) DAY_NANOS else 0
-    return if (end > WEEK_NANOS) {
-        listOf(WeeklySpan(start, WEEK_NANOS), WeeklySpan(0, end - WEEK_NANOS))
-    } else listOf(WeeklySpan(start, end))
+private val cycleAnchor = LocalDate.of(2026, 12, 7)
+
+fun cycleWeek(date: LocalDate): Int {
+    val days = java.time.temporal.ChronoUnit.DAYS.between(cycleAnchor, date)
+    return (Math.floorMod(Math.floorDiv(days, 7L), 2L) + 1).toInt()
 }
+
+internal fun ScheduleDto.repeatsInWeek(date: LocalDate): Boolean = cycleWeek == 0 || cycleWeek == cycleWeek(date)
+
+private fun ScheduleDto.weeklySpans(): List<WeeklySpan> =
+    (1..2).filter { cycleWeek == 0 || cycleWeek == it }.flatMap { week ->
+        val dayStart = (week - 1) * WEEK_NANOS + (dayOfWeek - 1) * DAY_NANOS
+        val start = dayStart + scheduleTimeNanos(startTime)
+        val end = dayStart + scheduleTimeNanos(endTime) + if (endsNextDay) DAY_NANOS else 0
+        val boundary = 2 * WEEK_NANOS
+        if (end > boundary) listOf(WeeklySpan(start, boundary), WeeklySpan(0, end - boundary))
+        else listOf(WeeklySpan(start, end))
+    }
 
 internal fun ScheduleDto.overlaps(other: ScheduleDto): Boolean =
     weeklySpans().any { span -> other.weeklySpans().any(span::overlaps) }
@@ -46,6 +56,7 @@ fun ScheduleDto.activeWindow(now: ZonedDateTime): ScheduleWindow? {
         continuesOn(now.dayOfWeek.value) -> now.toLocalDate().minusDays(1)
         else -> return null
     }
+    if (isOneOff && date.toString() != oneOffDate || !repeatsInWeek(date)) return null
     val window = windowOn(date, now.zone) ?: return null
     return window.takeIf { !now.isBefore(it.start) && now.isBefore(it.end) }
 }

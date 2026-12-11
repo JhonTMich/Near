@@ -19,6 +19,8 @@ import com.example.findme.data.local.AppTheme
 import com.example.findme.data.local.KIND_REMINDER_CHOICES
 import com.example.findme.data.local.KindReminder
 import com.example.findme.data.local.ReminderKind
+import com.example.findme.data.local.QuickStatus
+import com.example.findme.data.local.DraftSync
 import com.example.findme.ui.screen.UpdateState
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
@@ -88,6 +91,7 @@ import com.example.findme.domain.model.occurrencesOn
 import com.example.findme.data.model.ScheduleException
 import com.example.findme.data.model.SharedSchedules
 import com.example.findme.domain.model.commonFreeTime
+import com.example.findme.domain.model.cycleWeek
 import com.example.findme.domain.model.FreeSlot
 import com.example.findme.domain.model.Plans
 import com.example.findme.domain.model.StatusUntil
@@ -678,6 +682,15 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             }
         }
     }
+    if (state.settings.quickStatuses.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.settings.quickStatuses.forEach { shortcut ->
+                SuggestionChip(onClick = { actions.setStatus(shortcut.text, shortcut.minutes) },
+                    label = { Text("${shortcut.text} · ${shortcut.minutes} min") }, enabled = !state.busy)
+            }
+        }
+    }
     val pause = state.pauses.covering(profile?.id, now.toLocalDate())
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Mi día", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
@@ -838,7 +851,7 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
         Choices(listOf("En camino a casa", "En casa", "Ocupado", "Disponible"), text, { text = it }) { it }
         Field(text, { text = it.take(120) }, "¿Qué estás haciendo?", placeholder = "Escribe tu propio estado")
         Text("¿Durante cuánto tiempo?", style = MaterialTheme.typography.titleSmall)
-        Choices(listOf(30L, 60L, 120L, 240L, -1L), minutes, { minutes = it }) { when { it < 0 -> "Hasta…"; it < 60 -> "$it min"; else -> "${it / 60} h" } }
+        Choices(QuickStatus.durations + -1L, minutes, { minutes = it }) { when { it < 0 -> "Hasta…"; it < 60 -> "$it min"; else -> "${it / 60} h" } }
         if (minutes < 0) {
             TimeField(until, { until = it }, "Hasta las")
             untilMinutes?.let {
@@ -854,7 +867,58 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
             val length = if (minutes < 0) StatusRepository.parseLocalTimeOrNull(until)?.let { StatusUntil.minutes(it, ZonedDateTime.now(zone)) } else minutes
             if (length != null) actions.setStatus(text, length)
         }, enabled = !state.busy && text.isNotBlank() && (minutes > 0 || untilMinutes != null), modifier = Modifier.fillMaxWidth()) { Text("Compartir estado") }
+        OutlinedButton(onClick = { actions.saveQuickStatus(QuickStatus(text.trim(), minutes)) },
+            enabled = !state.busy && text.isNotBlank() && minutes in QuickStatus.durations,
+            modifier = Modifier.fillMaxWidth()) { Text("Guardar atajo en Hoy") }
+        state.settings.quickStatuses.forEach { shortcut ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${shortcut.text} · ${shortcut.minutes} min", Modifier.weight(1f))
+                TextButton(onClick = { actions.deleteQuickStatus(shortcut.text) }, enabled = !state.busy) {
+                    Text("Quitar atajo")
+                }
+            }
+        }
         if (current != null) TextButton(onClick = { submitted = true; actions.clearStatus() }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Quitar estado y volver al horario") }
+    }
+}
+
+@Composable
+private fun ProtectedTimeButton(state: AccountState, actions: AccountActions) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("Tiempo libre protegido") }
+    if (!open) return
+
+    val draftId = rememberSaveable { UUID.randomUUID().toString() }
+    var day by rememberSaveable { mutableIntStateOf(0) }
+    var start by rememberSaveable { mutableStateOf("22:00") }
+    var end by rememberSaveable { mutableStateOf("08:00") }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<ProtectedTime?>(null) }
+    val weekdayNames = listOf("Todos los días") + days
+    LaunchedEffect(state.busy, state.savedScheduleDraftId) {
+        if (submitting && !state.busy && state.savedScheduleDraftId == draftId) submitting = false
+    }
+    Sheet({ open = false }, "Tiempo libre protegido", "Near reserva estas horas al buscar coincidencias para quedar.") {
+        state.protectedTime.sortedWith(compareBy(ProtectedTime::dayOfWeek, ProtectedTime::startTime)).forEach { period ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(weekdayNames[period.dayOfWeek] + " · " + formatScheduleTime(period.startTime) +
+                    "–" + formatScheduleTime(period.endTime), Modifier.weight(1f))
+                TextButton(onClick = { deleting = period }, enabled = !state.busy) { Text("Quitar") }
+            }
+        }
+        ScheduleChoice("Días", weekdayNames.indices.toList(), day, { day = it }) { weekdayNames[it] }
+        TimeField(start, { start = it }, "Desde")
+        TimeField(end, { end = it }, "Hasta")
+        if (end < start) Text("La franja termina al día siguiente.", style = MaterialTheme.typography.bodySmall)
+        if (submitting) state.error?.let { FormProblem(it) }
+        Button(onClick = {
+            submitting = true
+            actions.addProtectedTime(draftId, day, start, end)
+        }, enabled = !state.busy && start != end, modifier = Modifier.fillMaxWidth()) { Text("Añadir franja") }
+    }
+    deleting?.let { period ->
+        Confirm("¿Quitar esta franja?", "Estas horas volverán a aparecer entre las sugerencias si están libres.",
+            { deleting = null }, { actions.deleteProtectedTime(period.id); deleting = null })
     }
 }
 
@@ -866,7 +930,8 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
-    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    var weekOffset by rememberSaveable { mutableIntStateOf(0) }
+    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
     var day by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
     var oneOff by remember { mutableStateOf<Pair<String, LocalDate>?>(null) }
     val dates = (0L..6L).map(monday::plusDays)
@@ -875,6 +940,18 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     }
     val date = dates[day - 1]
     PageHeading("", "Horario", "")
+    ProtectedTimeButton(state, actions)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { weekOffset-- }, enabled = weekOffset > -52) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Semana anterior")
+        }
+        TextButton(onClick = { weekOffset = 0; day = today.dayOfWeek.value }, modifier = Modifier.weight(1f)) {
+            Text((if (cycleWeek(monday) == 1) "Semana A" else "Semana B") + " · " + monday.format(shortDate))
+        }
+        IconButton(onClick = { weekOffset++ }, enabled = weekOffset < 52) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Semana siguiente")
+        }
+    }
     WeeklyScheduleHeader(dates, day, onDaySelected = { day = it }, activities = week.map { it.size })
     val occurrences = week[day - 1]
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -940,6 +1017,10 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                         Icon(category.icon, null, Modifier.size(18.dp), tint = category.accentColor)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (schedule.travelMinutes > 0) {
+                                Text("Salir a las " + occurrence.window.start.minusMinutes(schedule.travelMinutes.toLong()).format(hourFormat),
+                                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
                             schedule.sourceOwnerId?.let { sourceOwner ->
                                 val sourceName = state.profiles.firstOrNull { it.id == sourceOwner }?.displayName
                                 Text(
@@ -1015,11 +1096,24 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         SectionHeading(Icons.Default.Edit, "Borradores en este teléfono")
         state.scheduleDrafts.forEach { draft ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { openDraftId = draft.id }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
-                    Text(draft.activities.first().title.ifBlank { "Actividad sin título" })
+                Column(Modifier.weight(1f)) {
+                    Text(draft.activities.first().title.ifBlank { "Actividad sin título" },
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(when (draft.sync) {
+                        DraftSync.Draft -> "Borrador en este teléfono"
+                        DraftSync.Pending -> "Pendiente de sincronización"
+                        DraftSync.Synced -> "Sincronizado"
+                        DraftSync.Review -> "Necesita revisión"
+                    }, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = { actions.discardScheduleDraft(draft.id) }, enabled = !state.busy) {
-                    Text("Descartar")
+                if (draft.sync == DraftSync.Draft || draft.sync == DraftSync.Review) {
+                    TextButton(onClick = { openDraftId = draft.id }, enabled = !state.busy) {
+                        Text(if (draft.sync == DraftSync.Review) "Revisar" else "Editar")
+                    }
+                }
+                if (draft.sync != DraftSync.Pending) TextButton(
+                    onClick = { actions.discardScheduleDraft(draft.id) }, enabled = !state.busy) {
+                    Text(if (draft.sync == DraftSync.Synced) "Ocultar" else "Descartar")
                 }
             }
         }
@@ -1037,7 +1131,8 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     if (showEditor) ScheduleEditor(editing, day, date, today, state, actions) { showEditor = false }
     state.scheduleDrafts.firstOrNull { it.id == openDraftId }?.let { draft ->
         val original = state.schedules.find { it.id == draft.editingId }
-        ScheduleEditor(original, day, date, today, state, actions, draft) { openDraftId = null }
+        val editable = if (original == null && draft.sync == DraftSync.Review) draft.copy(editingId = null) else draft
+        ScheduleEditor(original, day, date, today, state, actions, editable) { openDraftId = null }
     }
     pendingDelete?.let { schedule ->
         val owner = state.profile?.id.orEmpty()
@@ -1344,24 +1439,33 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     }
     var category by rememberSaveable { mutableStateOf(initial?.category ?: "university") }
     var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
+    var travelMinutes by rememberSaveable { mutableIntStateOf(initial?.travelMinutes ?: 0) }
+    var recurrence by rememberSaveable { mutableIntStateOf(initial?.cycleWeek ?: 0) }
+    val activityTravel = if (modality == "presencial" && existing?.sourceId == null) travelMinutes else 0
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
         id = editingId ?: UUID.nameUUIDFromBytes("$draftId:once".toByteArray(Charsets.UTF_8)).toString(),
         dayOfWeek = onceDate.dayOfWeek.value, startTime = start.trim(), endTime = end.trim(),
         title = title.trim(), location = location.trim(), category = category, modality = modality,
-        endsNextDay = endsNextDay, oneOffDate = onceText))
+        endsNextDay = endsNextDay, oneOffDate = onceText, travelMinutes = activityTravel))
     else selectedDays.map { day ->
         val id = editingId ?: UUID.nameUUIDFromBytes("$draftId:$day".toByteArray(Charsets.UTF_8)).toString()
         ScheduleDto(id = id, dayOfWeek = day, startTime = start.trim(), endTime = end.trim(),
             title = title.trim(), location = location.trim(), category = category, modality = modality,
-            endsNextDay = endsNextDay)
+            endsNextDay = endsNextDay, travelMinutes = activityTravel, cycleWeek = recurrence)
     }
     // Problems are only reported after a save attempt, so editing never flashes errors mid-way.
-    val problem = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
+    val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
         ?: validateSchedule(activities.first().dayOfWeek, start, end, title, endsNextDay)
+    val owner = state.profile
+    val planConflict = if (invalid == null && owner != null) {
+        Plans.clashWith(state.plans, activities, owner.id, owner.zone(), Instant.now())
+    } else null
+    val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
+    var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
     var showProblem by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText) { showProblem = false }
+    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) { showProblem = false }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
@@ -1374,6 +1478,11 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
                 expanded = pickingDate, trailing = Icons.Default.Event)
             editingId == null -> ScheduleDays(selectedDays, { selectedDays = it })
             else -> ScheduleChoice("Día", (1..7).toList(), selectedDays.single(), { selectedDays = listOf(it) }) { days[it - 1] }
+        }
+        if (!once && existing?.sourceId == null) {
+            ScheduleChoice("Repetición", (0..2).toList(), recurrence, { recurrence = it }) {
+                when (it) { 1 -> "Solo semanas A"; 2 -> "Solo semanas B"; else -> "Cada semana" }
+            }
         }
         if (pickingDate) SingleDatePicker(onceDate, today, today.plusDays(366), dismiss = { pickingDate = false }) {
             onceText = it.toString(); pickingDate = false
@@ -1407,8 +1516,19 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
             Switch(checked = endsNextDay, onCheckedChange = null, colors = nearSwitchColors())
         }
         Field(location, { location = it.take(160) }, "Lugar o aula (opcional)")
+        if (modality == "presencial" && existing?.sourceId == null) {
+            ScheduleChoice("Tiempo de traslado", listOf(0) + (5..180 step 5).toList(), travelMinutes,
+                { travelMinutes = it }) { if (it == 0) "Sin traslado" else "$it min" }
+            if (travelMinutes > 0) Text("Near reserva ese tiempo y, si activaste los recordatorios de actividades, te avisa al salir.",
+                style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
         val feedback = problem?.takeIf { showProblem } ?: state.error?.takeIf { submitted }
         feedback?.let { FormProblem(it) }
+        if (showProblem && planConflict != null) {
+            TextButton(onClick = { changingPlan = planConflict }, enabled = !state.busy) {
+                Text("Proponer otra hora para el plan")
+            }
+        }
         OutlinedButton(onClick = {
             submitted = true
             showProblem = false
@@ -1428,6 +1548,9 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
                 }
             }, enabled = !state.busy, modifier = Modifier.weight(1f)) { Text("Guardar actividad") }
         }
+    }
+    changingPlan?.let { plan ->
+        ChangePlanFlow(plan, state, actions, activities) { changingPlan = null }
     }
 }
 
@@ -1502,13 +1625,22 @@ private fun TimeField(value: String, change: (String) -> Unit, label: String) {
 }
 
 @Composable
-private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActions, onPropose: (FreeSlot) -> Unit, dismiss: () -> Unit) {
+private fun CommonAvailabilitySheet(
+    person: AccountProfile, actions: AccountActions, onPropose: (FreeSlot) -> Unit,
+    pendingActivities: List<ScheduleDto> = emptyList(), dismiss: () -> Unit
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var schedules by remember { mutableStateOf<SharedSchedules?>(null) }
     var error by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
     var allHours by rememberSaveable { mutableStateOf(false) }
+    var minimum by rememberSaveable { mutableLongStateOf(30) }
+    var timeFilter by rememberSaveable { mutableStateOf(false) }
+    var from by rememberSaveable { mutableStateOf("08:00") }
+    var until by rememberSaveable { mutableStateOf("22:00") }
+    var weekends by rememberSaveable { mutableStateOf(false) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     var asOf by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(lifecycle, person.id, retry) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1542,10 +1674,41 @@ private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActi
                 Text("No pudimos consultar la disponibilidad.", color = TextSecondary)
                 TextButton(onClick = { retry++ }) { Text("Reintentar") }
             }
-            pair == null -> Text("Ambas personas deben compartir su horario en esta conexión.", color = TextSecondary)
+            pair == null -> Text("Ambas personas deben compartir su horario o disponibilidad en esta conexión.", color = TextSecondary)
             else -> {
-                val freeDays = remember(pair, allHours, asOf) { commonFreeTime(pair, asOf, allHours) }
-                CommonFreeTimeView(freeDays, allHours, { allHours = it }, onPropose)
+                TextButton(onClick = { showFilters = !showFilters }) {
+                    Text(if (showFilters) "Ocultar filtros" else "Filtros · mínimo $minimum min")
+                }
+                if (showFilters) {
+                    ScheduleChoice("Duración mínima", listOf(30L, 45L, 60L, 90L, 120L, 180L), minimum,
+                        { minimum = it }) { "$it min" }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(weekends, { weekends = it })
+                        Text("Solo fines de semana")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(timeFilter, { timeFilter = it })
+                        Text("Elegir franja horaria")
+                    }
+                    if (timeFilter) {
+                        TimeField(from, { from = it }, "Desde")
+                        TimeField(until, { until = it }, "Hasta")
+                    }
+                }
+                val earliest = from.takeIf { timeFilter }?.let(StatusRepository::parseLocalTimeOrNull)
+                val latest = until.takeIf { timeFilter }?.let(StatusRepository::parseLocalTimeOrNull)
+                if (earliest != null && latest != null && latest <= earliest) {
+                    FormProblem("La hora final debe ser posterior a la inicial.")
+                } else {
+                    val freeDays = remember(pair, allHours, asOf, minimum, earliest, latest, weekends, pendingActivities) {
+                        val availability = pair.copy(viewer = pair.viewer + pendingActivities)
+                        commonFreeTime(availability, asOf, allHours || timeFilter, minimum, earliest, latest, weekends)
+                    }
+                    CommonFreeTimeView(freeDays, allHours || timeFilter, {
+                        timeFilter = false
+                        allHours = it
+                    }, onPropose, minimum)
+                }
             }
         }
     }
@@ -1641,6 +1804,7 @@ private fun People(state: AccountState, actions: AccountActions) {
         }
     }
     PlansPanel(state, actions)
+    GroupPlanPollsPanel(state, actions)
     state.groups.find { it.id == selectedGroup }?.let { group ->
         GroupPanel(group, state, actions, onEdit = { editingGroup = group; groupEditor = true })
     }
@@ -1840,8 +2004,101 @@ private fun ScheduleFollowPanel(person: AccountProfile, state: AccountState, act
 }
 
 @Composable
+private fun GroupPlanPollsPanel(state: AccountState, actions: AccountActions) {
+    if (state.groupPlanPolls.isEmpty()) return
+    val zone = state.profile?.zone() ?: ZoneId.systemDefault()
+    var deleting by remember { mutableStateOf<GroupPlanPoll?>(null) }
+    Panel {
+        SectionHeading(Icons.Default.Groups, "Planes de grupo", "Marca todos los horarios en que puedes.")
+        state.groupPlanPolls.forEach { poll ->
+            val lead = poll.options.maxOfOrNull { it.votes } ?: 0
+            NearCard {
+                Text(poll.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (poll.ownerId != state.profile?.id) Text("Propuesta de " + poll.ownerName, color = TextSecondary)
+                poll.options.forEach { option ->
+                    Row(Modifier.fillMaxWidth().toggleable(option.selected, enabled = !state.busy, role = Role.Checkbox) {
+                        actions.voteGroupPlanPoll(poll.id, option.number, it)
+                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(option.selected, onCheckedChange = null, enabled = !state.busy)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(Plans.whenText(option.startsAt, option.endsAt, zone).replaceFirstChar(Char::titlecase))
+                            val voting = option.votes.toString() + if (option.votes == 1) " voto" else " votos"
+                            Text(if (lead > 0 && option.votes == lead) voting + " · Más votada" else voting,
+                                color = if (lead > 0 && option.votes == lead) BrandSky else TextSecondary,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (poll.ownerId == state.profile?.id) TextButton(onClick = { deleting = poll }, enabled = !state.busy) {
+                    Text("Eliminar votación")
+                }
+            }
+        }
+    }
+    deleting?.let { poll ->
+        Confirm("¿Eliminar esta votación?", "La votación dejará de aparecerle al grupo.",
+            { deleting = null }, { actions.deleteGroupPlanPoll(poll.id); deleting = null })
+    }
+}
+
+@Composable
+private fun GroupPlanPollEditor(group: PersonGroup, state: AccountState, actions: AccountActions, dismiss: () -> Unit) {
+    val id = rememberSaveable { UUID.randomUUID().toString() }
+    val zone = state.profile?.zone() ?: ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    var title by rememberSaveable { mutableStateOf("") }
+    var duration by rememberSaveable { mutableIntStateOf(60) }
+    var count by rememberSaveable { mutableIntStateOf(2) }
+    var dates by rememberSaveable { mutableStateOf((1L..3L).map { today.plusDays(it).toString() }) }
+    var times by rememberSaveable { mutableStateOf(List(3) { "18:00" }) }
+    var picking by rememberSaveable { mutableIntStateOf(-1) }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+    val starts = dates.take(count).mapIndexedNotNull { index, date ->
+        StatusRepository.parseLocalTimeOrNull(times[index])?.let {
+            LocalDate.parse(date).atTime(it).atZone(zone).toInstant()
+        }
+    }
+    val valid = starts.size == count && starts.distinct().size == count && starts.all {
+        it > Instant.now() && it <= Instant.now().plusSeconds(31 * 86_400L)
+    }
+    LaunchedEffect(state.busy, state.savedScheduleDraftId) {
+        if (submitting && !state.busy && state.savedScheduleDraftId == id) dismiss()
+    }
+    Sheet(dismiss, "Plan para «" + group.name + "»", "El grupo podrá votar por dos o tres horarios.") {
+        Field(title, { title = it.take(120) }, "¿Qué quieres proponer?")
+        ScheduleChoice("Duración", listOf(30, 60, 90, 120), duration, { duration = it }) { "$it min" }
+        for (index in 0 until count) {
+            Text("Opción " + (index + 1), style = MaterialTheme.typography.titleSmall)
+            SelectField("Fecha", LocalDate.parse(dates[index]).longDate(),
+                onClick = { picking = index }, expanded = picking == index, trailing = Icons.Default.Event)
+            TimeField(times[index], { value ->
+                times = times.mapIndexed { position, current -> if (position == index) value else current }
+            }, "Hora")
+        }
+        TextButton(onClick = { count = if (count == 2) 3 else 2 }) {
+            Text(if (count == 2) "Añadir tercera opción" else "Quitar tercera opción")
+        }
+        if (!valid) FormProblem("Elige horarios futuros y distintos dentro de los próximos 31 días.")
+        if (submitting) state.error?.let { FormProblem(it) }
+        Button(onClick = {
+            submitting = true
+            actions.createGroupPlanPoll(id, group.id, title.trim(), starts, duration)
+        }, enabled = valid && title.isNotBlank() && !state.busy, modifier = Modifier.fillMaxWidth()) {
+            Text("Publicar votación")
+        }
+    }
+    if (picking >= 0) SingleDatePicker(LocalDate.parse(dates[picking]), today, today.plusDays(31),
+        dismiss = { picking = -1 }) { date ->
+        dates = dates.mapIndexed { position, current -> if (position == picking) date.toString() else current }
+        picking = -1
+    }
+}
+
+@Composable
 private fun GroupPanel(group: PersonGroup, state: AccountState, actions: AccountActions, onEdit: () -> Unit) {
     var sending by rememberSaveable(group.id) { mutableStateOf(false) }
+    var polling by rememberSaveable(group.id) { mutableStateOf(false) }
     val members = state.membersOf(group.id).mapNotNull { id -> state.profiles.find { it.id == id } }
         .sortedBy { state.controls.nameOf(it).lowercase() }
     Panel {
@@ -1871,7 +2128,11 @@ private fun GroupPanel(group: PersonGroup, state: AccountState, actions: Account
             }
             OutlinedButton(onClick = onEdit, enabled = !state.busy) { Text("Editar") }
         }
+        TextButton(onClick = { polling = true }, enabled = members.isNotEmpty() && !state.busy) {
+            Text("Proponer un plan al grupo")
+        }
     }
+    if (polling) GroupPlanPollEditor(group, state, actions) { polling = false }
     if (sending) Sheet({ sending = false }, "Mensaje para «${group.name}»", "Le llegará a cada persona del grupo. Caduca después de 24 horas.") {
         if (state.messages.isEmpty()) Text("Crea un mensaje rápido en «Mis mensajes» para enviarlo desde aquí.", color = TextSecondary)
         state.messages.forEach { quick ->
@@ -1932,6 +2193,7 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
     val own = state.profile?.id ?: return
     val context = LocalContext.current
     var cancelling by remember { mutableStateOf<PlanProposal?>(null) }
+    var changing by remember { mutableStateOf<PlanProposal?>(null) }
     var calendarErrorFor by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
     val plans = Plans.upcoming(state.plans, now).filter { it.status != "cancelled" }
@@ -1949,6 +2211,26 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
                     Text(Plans.whenText(plan.startsAt, plan.endsAt, zone).replaceFirstChar(Char::titlecase),
                         color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     if (plan.location.isNotBlank()) Text(plan.location, color = TextMuted, style = MaterialTheme.typography.bodySmall)
+                    val alternativeStart = plan.changeStartsAt
+                    val alternativeEnd = plan.changeEndsAt
+                    if (plan.status == "accepted" && plan.changeBy != null && alternativeStart != null &&
+                        alternativeEnd != null && runCatching { Instant.parse(alternativeStart) > now }.getOrDefault(false)) {
+                        Text("Hora alternativa · "+ Plans.whenText(alternativeStart, alternativeEnd, zone))
+                        if (plan.changeBy == own) {
+                            Text("Esperando respuesta de $other", color = TextSecondary)
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(onClick = { actions.answerPlanTime(plan.id, true, alternativeStart, alternativeEnd) },
+                                    enabled = !state.busy) { Text("Aceptar cambio") }
+                                TextButton(onClick = { actions.answerPlanTime(plan.id, false, alternativeStart, alternativeEnd) },
+                                    enabled = !state.busy) { Text("Conservar hora") }
+                            }
+                        }
+                    }
+                    if (runCatching { Instant.parse(plan.startsAt) > now }.getOrDefault(false) &&
+                        ((received && plan.status == "pending") || (plan.status == "accepted" && plan.changeBy != own))) {
+                        TextButton(onClick = { changing = plan }, enabled = !state.busy) { Text("Proponer otra hora") }
+                    }
                     when {
                         plan.status == "pending" && received -> {
                             Text("$other te lo propone", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
@@ -1983,7 +2265,26 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
             }
         }
     }
+    changing?.let { plan -> ChangePlanFlow(plan, state, actions) { changing = null } }
     cancelling?.let { plan -> CancelPlanConfirmation(plan, { cancelling = null }, { actions.cancelPlan(plan.id); cancelling = null }) }
+}
+
+@Composable
+private fun ChangePlanFlow(
+    plan: PlanProposal, state: AccountState, actions: AccountActions,
+    pendingActivities: List<ScheduleDto> = emptyList(), close: () -> Unit
+) {
+    val otherId = if (plan.recipientId == state.profile?.id) plan.senderId else plan.recipientId
+    val person = state.profiles.find { it.id == otherId }
+    var slot by remember(plan.id) { mutableStateOf<FreeSlot?>(null) }
+    val selected = slot
+    when {
+        person == null -> Sheet(close, "Proponer otra hora") {
+            Text("No pudimos cargar la conexión.", color = TextSecondary)
+        }
+        selected == null -> CommonAvailabilitySheet(person, actions, { slot = it }, pendingActivities, close)
+        else -> PlanSheet(person, selected, state, actions, plan, close)
+    }
 }
 
 private fun planCalendarIntent(plan: PlanProposal): Intent? {
@@ -2004,10 +2305,13 @@ private fun CancelPlanConfirmation(plan: PlanProposal, dismiss: () -> Unit, conf
         else "Se retirará la propuesta y se avisará a la otra persona.", dismiss, confirm)
 
 @Composable
-private fun PlanSheet(person: AccountProfile, slot: FreeSlot, state: AccountState, actions: AccountActions, dismiss: () -> Unit) {
+private fun PlanSheet(
+    person: AccountProfile, slot: FreeSlot, state: AccountState, actions: AccountActions,
+    change: PlanProposal? = null, dismiss: () -> Unit
+) {
     val draftId = rememberSaveable { UUID.randomUUID().toString() }
-    var title by rememberSaveable { mutableStateOf(Plans.TITLES.first()) }
-    var location by rememberSaveable { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf(change?.title ?: Plans.TITLES.first()) }
+    var location by rememberSaveable { mutableStateOf(change?.location.orEmpty()) }
     // Starts every 30 minutes inside the free slot, leaving at least 30 minutes before it ends.
     val firstStart = slot.start.truncatedTo(java.time.temporal.ChronoUnit.MINUTES).let { start ->
         val extra = (30 - start.minute % 30) % 30
@@ -2026,9 +2330,12 @@ private fun PlanSheet(person: AccountProfile, slot: FreeSlot, state: AccountStat
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
-    Sheet(dismiss, "Proponer un plan a ${person.displayName}", "Si acepta, se añadirá al horario de ambos.") {
-        Choices(Plans.TITLES, title, { title = it }) { it }
-        Field(title, { title = it.take(120) }, "¿Qué quieres proponer?")
+    Sheet(dismiss, if (change == null) "Proponer un plan a ${person.displayName}" else "Otra hora para «${change.title}»",
+        if (change?.status == "accepted") "La hora actual se conserva hasta que se acepte el cambio." else "") {
+        if (change == null) {
+            Choices(Plans.TITLES, title, { title = it }) { it }
+            Field(title, { title = it.take(120) }, "¿Qué quieres proponer?")
+        }
         Text(start.toLocalDate().longDate().replaceFirstChar(Char::titlecase), style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ScheduleChoice("Empieza", starts.indices.toList(), startIndex.coerceIn(starts.indices), { startIndex = it },
@@ -2037,9 +2344,13 @@ private fun PlanSheet(person: AccountProfile, slot: FreeSlot, state: AccountStat
                 if (it < 60) "$it min" else if (it % 60 == 0L) "${it / 60} h" else "${it / 60} h ${it % 60} min"
             }
         }
-        Field(location, { location = it.take(160) }, "Lugar (opcional)")
+        if (change == null) Field(location, { location = it.take(160) }, "Lugar (opcional)")
         (problem ?: state.error?.takeIf { submitted })?.let { FormProblem(it) }
-        Button(onClick = { submitted = true; actions.proposePlan(draftId, person.id, title, location, start.toInstant(), end.toInstant()) },
+        Button(onClick = {
+            submitted = true
+            if (change == null) actions.proposePlan(draftId, person.id, title, location, start.toInstant(), end.toInstant())
+            else actions.proposePlanTime(draftId, change.id, start.toInstant(), end.toInstant())
+        },
             enabled = !state.busy && problem == null, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Enviar propuesta")
         }

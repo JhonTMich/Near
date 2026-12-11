@@ -21,7 +21,7 @@ fun ScheduleDto.occurrences(from: LocalDate, through: LocalDate, zone: ZoneId): 
     val first = from.with(TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(dayOfWeek)))
     val recurring = generateSequence(first) { it.plusWeeks(1) }
         .takeWhile { !it.isAfter(through) }
-        .filterNot { occurrenceExceptions.containsKey(it.toString()) }
+        .filter { repeatsInWeek(it) && !occurrenceExceptions.containsKey(it.toString()) }
         .mapNotNull { occurrence(it, it, zone) }
     val moved = occurrenceExceptions.asSequence().mapNotNull { (original, exception) ->
         val originalDate = runCatching { LocalDate.parse(original) }.getOrNull() ?: return@mapNotNull null
@@ -49,7 +49,8 @@ fun List<ScheduleDto>.occurrencesOn(date: LocalDate, zone: ZoneId): List<Schedul
 /** An exception can suppress at most one weekly start. Include an extra week if today's start passed. */
 fun ScheduleDto.nextOccurrence(after: ZonedDateTime): ScheduleOccurrence? {
     val from = after.toLocalDate()
-    val lastRecurring = from.plusWeeks(occurrenceExceptions.size.toLong() + 1)
+    val interval = if (cycleWeek == 0) 1L else 2L
+    val lastRecurring = from.plusWeeks((occurrenceExceptions.size.toLong() + 1) * interval)
     return occurrences(from, lastRecurring, after.zone)
         .filter { it.window.start.isAfter(after) }
         .minByOrNull { it.window.start.toInstant() }

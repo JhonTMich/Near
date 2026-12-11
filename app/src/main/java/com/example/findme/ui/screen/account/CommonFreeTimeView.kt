@@ -61,12 +61,14 @@ private fun FreeSlot.endLabel(day: LocalDate) = if (end.toLocalDate() > day) "24
  * how free each one is, and the selected day's gaps on a bar and as rows that open a plan.
  */
 @Composable
-internal fun CommonFreeTimeView(days: List<FreeDay>, allHours: Boolean, onAllHours: (Boolean) -> Unit, onPropose: (FreeSlot) -> Unit) {
+internal fun CommonFreeTimeView(
+    days: List<FreeDay>, allHours: Boolean, onAllHours: (Boolean) -> Unit, onPropose: (FreeSlot) -> Unit,
+    minimumMinutes: Long = 30
+) {
     if (days.isEmpty()) return
     val today = days.first().date
-    var selected by rememberSaveable(allHours) {
-        mutableIntStateOf(days.indexOfFirst { it.slots.isNotEmpty() }.coerceAtLeast(0))
-    }
+    val firstAvailable = days.indexOfFirst { it.slots.isNotEmpty() }.coerceAtLeast(0)
+    var selected by rememberSaveable(allHours, firstAvailable) { mutableIntStateOf(firstAvailable) }
     val day = days[selected.coerceIn(days.indices)]
     Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         NextGap(days, today, onPropose)
@@ -83,7 +85,7 @@ internal fun CommonFreeTimeView(days: List<FreeDay>, allHours: Boolean, onAllHou
             Text("Este día no coinciden", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
         }
         day.slots.forEach { slot -> SlotRow(slot, day.date, onPropose) }
-        Text("En tu zona horaria · huecos de 30 min o más", color = TextMuted, style = MaterialTheme.typography.labelSmall,
+        Text("En tu zona horaria · huecos de $minimumMinutes min o más", color = TextMuted, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
 }
@@ -104,7 +106,7 @@ private fun NextGap(days: List<FreeDay>, today: LocalDate, onPropose: (FreeSlot)
                     Text("${freeLength(slot)} libres, hasta las ${slot.endLabel(date)}", style = MaterialTheme.typography.bodySmall)
                 } else {
                     Text("Sin huecos en común", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("Prueba con «Todo el día»", style = MaterialTheme.typography.bodySmall)
+                    Text("Prueba con una franja más amplia o una duración menor.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (next != null) Surface(shape = CircleShape, color = FreeInk, contentColor = FreeSurface) {

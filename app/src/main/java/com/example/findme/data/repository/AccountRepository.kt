@@ -6,6 +6,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import kotlinx.serialization.json.put
@@ -207,9 +208,38 @@ class AccountRepository {
     suspend fun saveSchedules(activities: List<ScheduleDto>): List<ScheduleDto> {
         val ownerId = userId()
         require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
-        return client.postgrest["personal_schedule"].upsert(activities.map { it.copy(occurrenceExceptions = emptyMap()) }) {
-            select()
-        }.decodeList<ScheduleDto>()
+        val rows = activities.map { it.copy(occurrenceExceptions = emptyMap()) }
+        if (rows.none { it.travelMinutes > 0 || it.cycleWeek > 0 }) {
+            // A legacy server can still save rows that have no travel setting. The explicit zero
+            // also lets an upgraded server clear an existing travel time.
+            try {
+                return saveScheduleRowsWithOptions(rows)
+            } catch (error: PostgrestRestException) {
+                if (error.code != "PGRST204") throw error
+                return client.postgrest["personal_schedule"].upsert(rows) { select() }.decodeList<ScheduleDto>()
+            }
+        }
+        return saveScheduleRowsWithOptions(rows)
+    }
+
+    private suspend fun saveScheduleRowsWithOptions(rows: List<ScheduleDto>): List<ScheduleDto> {
+        val wire = Json { encodeDefaults = true }
+        val payload = kotlinx.serialization.json.JsonArray(rows.map { row ->
+            kotlinx.serialization.json.JsonObject(wire.encodeToJsonElement(row).jsonObject +
+                ("travel_minutes" to kotlinx.serialization.json.JsonPrimitive(row.travelMinutes)) +
+                ("cycle_week" to kotlinx.serialization.json.JsonPrimitive(row.cycleWeek)))
+        })
+        return client.postgrest["personal_schedule"].upsert(payload) { select() }.decodeList<ScheduleDto>()
+    }
+
+    suspend fun applyPendingScheduleEdit(owner: String, draft: com.example.findme.data.local.ScheduleDraft) {
+        require(owner == userId())
+        val wire = Json { encodeDefaults = true }
+        client.postgrest.rpc("apply_pending_schedule_edit", buildJsonObject {
+            put("account_id", owner)
+            put("rows", wire.encodeToJsonElement(draft.activities))
+            put("baseline", wire.encodeToJsonElement(draft.baseline))
+        })
     }
 
     suspend fun importSchedules(activities: List<ScheduleDto>): List<ScheduleDto> {
@@ -220,10 +250,31 @@ class AccountRepository {
         }).decodeList<ScheduleDto>()
     }
 
-    suspend fun sharedSchedulesForAvailability(contactId: String): SharedSchedules? =
-        client.postgrest.rpc("shared_schedules_for_availability", buildJsonObject {
-            put("contact_id", contactId)
-        }).decodeList<SharedSchedules>().singleOrNull()
+    suspend fun protectedTime(): List<com.example.findme.data.model.ProtectedTime> =
+        client.postgrest["protected_time"].select().decodeList()
+
+    suspend fun addProtectedTime(day: Int, start: String, end: String) {
+        client.postgrest["protected_time"].insert(buildJsonObject {
+            put("day_of_week", day)
+            put("start_time", start)
+            put("end_time", end)
+        })
+    }
+
+    suspend fun deleteProtectedTime(id: String) {
+        client.postgrest["protected_time"].delete { filter { eq("id", id) } }
+    }
+
+    suspend fun sharedSchedulesForAvailability(contactId: String): SharedSchedules? {
+        val params = buildJsonObject { put("contact_id", contactId) }
+        val result = try {
+            client.postgrest.rpc("common_busy_windows", params)
+        } catch (error: PostgrestRestException) {
+            if (error.code != "PGRST202") throw error
+            client.postgrest.rpc("shared_schedules_for_availability", params)
+        }
+        return result.decodeList<SharedSchedules>().singleOrNull()
+    }
 
     suspend fun changeScheduleOccurrence(id: String, originalDate: String, change: ScheduleException?): ScheduleDto =
         client.postgrest.rpc("change_schedule_occurrence", buildJsonObject {
@@ -296,6 +347,31 @@ class AccountRepository {
     }
 
     /** Plans this account sent or received; RLS returns only those. */
+    suspend fun groupPlanPolls(): List<GroupPlanPoll> =
+        client.postgrest.rpc("group_plan_polls_for_me").decodeList()
+
+    suspend fun createGroupPlanPoll(id: String, group: String, title: String, options: List<Instant>, duration: Int) {
+        client.postgrest.rpc("create_group_plan_poll", buildJsonObject {
+            put("poll_id", id)
+            put("group_id", group)
+            put("title", title)
+            put("options", Json.encodeToJsonElement(options.map(Instant::toString)))
+            put("duration", duration)
+        })
+    }
+
+    suspend fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) {
+        client.postgrest.rpc("vote_group_plan_poll", buildJsonObject {
+            put("poll_id", id)
+            put("option_number", option)
+            put("can_attend", available)
+        })
+    }
+
+    suspend fun deleteGroupPlanPoll(id: String) {
+        client.postgrest.rpc("delete_group_plan_poll", buildJsonObject { put("poll_id", id) })
+    }
+
     suspend fun plans() = client.postgrest["plan_proposals"].select().decodeList<PlanProposal>()
 
     suspend fun proposePlan(recipientId: String, title: String, location: String, start: Instant, end: Instant): PlanProposal =
@@ -311,6 +387,21 @@ class AccountRepository {
 
     suspend fun answerPlan(id: String, accept: Boolean): PlanProposal =
         client.postgrest.rpc("answer_plan", buildJsonObject { put("plan_id", id); put("accept", accept) }).decodeSingle<PlanProposal>()
+
+    suspend fun proposePlanTime(id: String, start: Instant, end: Instant): PlanProposal =
+        client.postgrest.rpc("propose_plan_time", buildJsonObject {
+            put("plan_id", id)
+            put("new_start", start.toString())
+            put("new_end", end.toString())
+        }).decodeSingle<PlanProposal>()
+
+    suspend fun answerPlanTime(id: String, accept: Boolean, start: String, end: String): PlanProposal =
+        client.postgrest.rpc("answer_plan_time", buildJsonObject {
+            put("plan_id", id)
+            put("accept", accept)
+            put("expected_start", start)
+            put("expected_end", end)
+        }).decodeSingle<PlanProposal>()
 
     suspend fun cancelPlan(id: String): PlanProposal =
         client.postgrest.rpc("cancel_plan", buildJsonObject { put("plan_id", id) }).decodeSingle<PlanProposal>()
@@ -433,8 +524,14 @@ class AccountRepository {
         val nickname = preference.nickname?.trim()?.takeIf { it.isNotEmpty() }
         require(nickname == null || nickname.length <= 40) { "El apodo puede tener hasta 40 caracteres." }
         require(preference.ownerId == userId())
-        client.postgrest["connection_preferences"].upsert(preference.copy(nickname = nickname)) {
-            onConflict = "connection_id,owner_id"
+        val row = preference.copy(nickname = nickname)
+        try {
+            client.postgrest["connection_preferences"].upsert(row) { onConflict = "connection_id,owner_id" }
+        } catch (error: PostgrestRestException) {
+            if (row.availabilityOnly || error.code != "PGRST204") throw error
+            val legacy = kotlinx.serialization.json.JsonObject(
+                Json.encodeToJsonElement(row).jsonObject - "availability_only")
+            client.postgrest["connection_preferences"].upsert(legacy) { onConflict = "connection_id,owner_id" }
         }
     }
 
