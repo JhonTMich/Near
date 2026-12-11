@@ -48,6 +48,9 @@ interface AccountActions {
     fun deletePause(id: String) {}
     fun notifyWhenFree(personId: String) {}
     fun cancelFreeAlert(personId: String) {}
+    fun createGroupPlanPoll(id: String, group: String, title: String, options: List<java.time.Instant>, duration: Int) {}
+    fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) {}
+    fun deleteGroupPlanPoll(id: String) {}
     fun proposePlan(draftId: String, personId: String, title: String, location: String, start: java.time.Instant, end: java.time.Instant) {}
     fun proposePlanTime(draftId: String, id: String, start: java.time.Instant, end: java.time.Instant) {}
     fun answerPlanTime(id: String, accept: Boolean, start: String, end: String) {}

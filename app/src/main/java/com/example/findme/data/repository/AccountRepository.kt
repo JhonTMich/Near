@@ -347,6 +347,31 @@ class AccountRepository {
     }
 
     /** Plans this account sent or received; RLS returns only those. */
+    suspend fun groupPlanPolls(): List<GroupPlanPoll> =
+        client.postgrest.rpc("group_plan_polls_for_me").decodeList()
+
+    suspend fun createGroupPlanPoll(id: String, group: String, title: String, options: List<Instant>, duration: Int) {
+        client.postgrest.rpc("create_group_plan_poll", buildJsonObject {
+            put("poll_id", id)
+            put("group_id", group)
+            put("title", title)
+            put("options", Json.encodeToJsonElement(options.map(Instant::toString)))
+            put("duration", duration)
+        })
+    }
+
+    suspend fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) {
+        client.postgrest.rpc("vote_group_plan_poll", buildJsonObject {
+            put("poll_id", id)
+            put("option_number", option)
+            put("can_attend", available)
+        })
+    }
+
+    suspend fun deleteGroupPlanPoll(id: String) {
+        client.postgrest.rpc("delete_group_plan_poll", buildJsonObject { put("poll_id", id) })
+    }
+
     suspend fun plans() = client.postgrest["plan_proposals"].select().decodeList<PlanProposal>()
 
     suspend fun proposePlan(recipientId: String, title: String, location: String, start: Instant, end: Instant): PlanProposal =

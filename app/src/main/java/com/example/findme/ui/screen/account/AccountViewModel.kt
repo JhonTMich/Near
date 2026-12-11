@@ -90,6 +90,7 @@ data class AccountState(
     val freeAlerts: List<FreeAlert> = emptyList(),
     /** Plans sent or received by this account. */
     val plans: List<PlanProposal> = emptyList(),
+    val groupPlanPolls: List<GroupPlanPoll> = emptyList(),
     /** Places saved on this phone for the automatic status; they are never sent anywhere. */
     val autoPlaces: List<com.example.findme.places.AutoPlace> = emptyList(),
     /** Private groups of this account and who is in each. */
@@ -342,6 +343,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val plansRequest = async { readSection("plans", repository::plans) }
             val protectedTimeRequest = async { readSection("protected time", repository::protectedTime) }
             val groupsRequest = async { readSection("groups", repository::groups) }
+            val groupPlanPollsRequest = async { readSection("group plan polls", repository::groupPlanPolls) }
             val groupMembersRequest = async { readSection("group members", repository::groupMembers) }
             val remoteProfile = profileRequest.await()
             val remoteConnections = connectionsRequest.await()
@@ -358,6 +360,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val remotePlans = plansRequest.await()
             val remoteProtectedTime = protectedTimeRequest.await()
             val remoteGroups = groupsRequest.await()
+            val remoteGroupPlanPolls = groupPlanPollsRequest.await()
             val remoteGroupMembers = groupMembersRequest.await()
             if (repository.auth.currentUserOrNull()?.id != id) return@coroutineScope
 
@@ -406,6 +409,8 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 plans = (remotePlans ?: previous?.plans.orEmpty()).filter { it.senderId in peopleIds || it.recipientId in peopleIds },
                 protectedTime = remoteProtectedTime ?: previous?.protectedTime.orEmpty(),
                 groups = remoteGroups ?: previous?.groups.orEmpty(),
+                groupPlanPolls = (remoteGroupPlanPolls ?: previous?.groupPlanPolls.orEmpty())
+                    .filter { poll -> poll.ownerId == id || poll.ownerId in peopleIds },
                 groupMembers = (remoteGroupMembers ?: previous?.groupMembers.orEmpty()).filter { it.memberId in peopleIds },
                 othersSchedules = schedules.filter { it.userId != id }, othersStatuses = statuses.filter { it.userId != id }, personSchedules = schedules.filter { it.userId == selected?.id },
                 personStatuses = statuses.filter { it.userId == selected?.id }, lastSync = syncedAt, syncIssue = !complete,
@@ -874,6 +879,22 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     override fun cancelFreeAlert(personId: String) = perform {
         repository.removeFreeAlert(personId)
         _state.update { old -> old.copy(freeAlerts = old.freeAlerts.filterNot { it.targetId == personId }, notice = "Aviso cancelado.") }
+    }
+
+    override fun createGroupPlanPoll(id: String, group: String, title: String, options: List<Instant>, duration: Int) = perform {
+        repository.createGroupPlanPoll(id, group, title, options, duration)
+        refreshAfterSave("Votación publicada en Planes de grupo.")
+        _state.update { it.copy(savedScheduleDraftId = id) }
+    }
+
+    override fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) = perform {
+        repository.voteGroupPlanPoll(id, option, available)
+        refreshAfterSave("Voto guardado.")
+    }
+
+    override fun deleteGroupPlanPoll(id: String) = perform {
+        repository.deleteGroupPlanPoll(id)
+        refreshAfterSave("Votación eliminada.")
     }
 
     override fun proposePlan(draftId: String, personId: String, title: String, location: String, start: Instant, end: Instant) = perform {

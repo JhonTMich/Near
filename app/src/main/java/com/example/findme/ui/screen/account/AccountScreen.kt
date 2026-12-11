@@ -1804,6 +1804,7 @@ private fun People(state: AccountState, actions: AccountActions) {
         }
     }
     PlansPanel(state, actions)
+    GroupPlanPollsPanel(state, actions)
     state.groups.find { it.id == selectedGroup }?.let { group ->
         GroupPanel(group, state, actions, onEdit = { editingGroup = group; groupEditor = true })
     }
@@ -2003,8 +2004,101 @@ private fun ScheduleFollowPanel(person: AccountProfile, state: AccountState, act
 }
 
 @Composable
+private fun GroupPlanPollsPanel(state: AccountState, actions: AccountActions) {
+    if (state.groupPlanPolls.isEmpty()) return
+    val zone = state.profile?.zone() ?: ZoneId.systemDefault()
+    var deleting by remember { mutableStateOf<GroupPlanPoll?>(null) }
+    Panel {
+        SectionHeading(Icons.Default.Groups, "Planes de grupo", "Marca todos los horarios en que puedes.")
+        state.groupPlanPolls.forEach { poll ->
+            val lead = poll.options.maxOfOrNull { it.votes } ?: 0
+            NearCard {
+                Text(poll.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (poll.ownerId != state.profile?.id) Text("Propuesta de " + poll.ownerName, color = TextSecondary)
+                poll.options.forEach { option ->
+                    Row(Modifier.fillMaxWidth().toggleable(option.selected, enabled = !state.busy, role = Role.Checkbox) {
+                        actions.voteGroupPlanPoll(poll.id, option.number, it)
+                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(option.selected, onCheckedChange = null, enabled = !state.busy)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(Plans.whenText(option.startsAt, option.endsAt, zone).replaceFirstChar(Char::titlecase))
+                            val voting = option.votes.toString() + if (option.votes == 1) " voto" else " votos"
+                            Text(if (lead > 0 && option.votes == lead) voting + " · Más votada" else voting,
+                                color = if (lead > 0 && option.votes == lead) BrandSky else TextSecondary,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (poll.ownerId == state.profile?.id) TextButton(onClick = { deleting = poll }, enabled = !state.busy) {
+                    Text("Eliminar votación")
+                }
+            }
+        }
+    }
+    deleting?.let { poll ->
+        Confirm("¿Eliminar esta votación?", "La votación dejará de aparecerle al grupo.",
+            { deleting = null }, { actions.deleteGroupPlanPoll(poll.id); deleting = null })
+    }
+}
+
+@Composable
+private fun GroupPlanPollEditor(group: PersonGroup, state: AccountState, actions: AccountActions, dismiss: () -> Unit) {
+    val id = rememberSaveable { UUID.randomUUID().toString() }
+    val zone = state.profile?.zone() ?: ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    var title by rememberSaveable { mutableStateOf("") }
+    var duration by rememberSaveable { mutableIntStateOf(60) }
+    var count by rememberSaveable { mutableIntStateOf(2) }
+    var dates by rememberSaveable { mutableStateOf((1L..3L).map { today.plusDays(it).toString() }) }
+    var times by rememberSaveable { mutableStateOf(List(3) { "18:00" }) }
+    var picking by rememberSaveable { mutableIntStateOf(-1) }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+    val starts = dates.take(count).mapIndexedNotNull { index, date ->
+        StatusRepository.parseLocalTimeOrNull(times[index])?.let {
+            LocalDate.parse(date).atTime(it).atZone(zone).toInstant()
+        }
+    }
+    val valid = starts.size == count && starts.distinct().size == count && starts.all {
+        it > Instant.now() && it <= Instant.now().plusSeconds(31 * 86_400L)
+    }
+    LaunchedEffect(state.busy, state.savedScheduleDraftId) {
+        if (submitting && !state.busy && state.savedScheduleDraftId == id) dismiss()
+    }
+    Sheet(dismiss, "Plan para «" + group.name + "»", "El grupo podrá votar por dos o tres horarios.") {
+        Field(title, { title = it.take(120) }, "¿Qué quieres proponer?")
+        ScheduleChoice("Duración", listOf(30, 60, 90, 120), duration, { duration = it }) { "$it min" }
+        for (index in 0 until count) {
+            Text("Opción " + (index + 1), style = MaterialTheme.typography.titleSmall)
+            SelectField("Fecha", LocalDate.parse(dates[index]).longDate(),
+                onClick = { picking = index }, expanded = picking == index, trailing = Icons.Default.Event)
+            TimeField(times[index], { value ->
+                times = times.mapIndexed { position, current -> if (position == index) value else current }
+            }, "Hora")
+        }
+        TextButton(onClick = { count = if (count == 2) 3 else 2 }) {
+            Text(if (count == 2) "Añadir tercera opción" else "Quitar tercera opción")
+        }
+        if (!valid) FormProblem("Elige horarios futuros y distintos dentro de los próximos 31 días.")
+        if (submitting) state.error?.let { FormProblem(it) }
+        Button(onClick = {
+            submitting = true
+            actions.createGroupPlanPoll(id, group.id, title.trim(), starts, duration)
+        }, enabled = valid && title.isNotBlank() && !state.busy, modifier = Modifier.fillMaxWidth()) {
+            Text("Publicar votación")
+        }
+    }
+    if (picking >= 0) SingleDatePicker(LocalDate.parse(dates[picking]), today, today.plusDays(31),
+        dismiss = { picking = -1 }) { date ->
+        dates = dates.mapIndexed { position, current -> if (position == picking) date.toString() else current }
+        picking = -1
+    }
+}
+
+@Composable
 private fun GroupPanel(group: PersonGroup, state: AccountState, actions: AccountActions, onEdit: () -> Unit) {
     var sending by rememberSaveable(group.id) { mutableStateOf(false) }
+    var polling by rememberSaveable(group.id) { mutableStateOf(false) }
     val members = state.membersOf(group.id).mapNotNull { id -> state.profiles.find { it.id == id } }
         .sortedBy { state.controls.nameOf(it).lowercase() }
     Panel {
@@ -2034,7 +2128,11 @@ private fun GroupPanel(group: PersonGroup, state: AccountState, actions: Account
             }
             OutlinedButton(onClick = onEdit, enabled = !state.busy) { Text("Editar") }
         }
+        TextButton(onClick = { polling = true }, enabled = members.isNotEmpty() && !state.busy) {
+            Text("Proponer un plan al grupo")
+        }
     }
+    if (polling) GroupPlanPollEditor(group, state, actions) { polling = false }
     if (sending) Sheet({ sending = false }, "Mensaje para «${group.name}»", "Le llegará a cada persona del grupo. Caduca después de 24 horas.") {
         if (state.messages.isEmpty()) Text("Crea un mensaje rápido en «Mis mensajes» para enviarlo desde aquí.", color = TextSecondary)
         state.messages.forEach { quick ->
