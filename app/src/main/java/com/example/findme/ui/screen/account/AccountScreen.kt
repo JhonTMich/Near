@@ -1419,9 +1419,15 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
             endsNextDay = endsNextDay)
     }
     // Problems are only reported after a save attempt, so editing never flashes errors mid-way.
-    val problem = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
+    val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
         ?: validateSchedule(activities.first().dayOfWeek, start, end, title, endsNextDay)
+    val owner = state.profile
+    val planConflict = if (invalid == null && owner != null) {
+        Plans.clashWith(state.plans, activities, owner.id, owner.zone(), Instant.now())
+    } else null
+    val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
+    var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
     var showProblem by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText) { showProblem = false }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
@@ -1471,6 +1477,11 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         Field(location, { location = it.take(160) }, "Lugar o aula (opcional)")
         val feedback = problem?.takeIf { showProblem } ?: state.error?.takeIf { submitted }
         feedback?.let { FormProblem(it) }
+        if (showProblem && planConflict != null) {
+            TextButton(onClick = { changingPlan = planConflict }, enabled = !state.busy) {
+                Text("Proponer otra hora para el plan")
+            }
+        }
         OutlinedButton(onClick = {
             submitted = true
             showProblem = false
@@ -1490,6 +1501,9 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
                 }
             }, enabled = !state.busy, modifier = Modifier.weight(1f)) { Text("Guardar actividad") }
         }
+    }
+    changingPlan?.let { plan ->
+        ChangePlanFlow(plan, state, actions, activities) { changingPlan = null }
     }
 }
 
@@ -1564,7 +1578,10 @@ private fun TimeField(value: String, change: (String) -> Unit, label: String) {
 }
 
 @Composable
-private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActions, onPropose: (FreeSlot) -> Unit, dismiss: () -> Unit) {
+private fun CommonAvailabilitySheet(
+    person: AccountProfile, actions: AccountActions, onPropose: (FreeSlot) -> Unit,
+    pendingActivities: List<ScheduleDto> = emptyList(), dismiss: () -> Unit
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var schedules by remember { mutableStateOf<SharedSchedules?>(null) }
     var error by remember { mutableStateOf(false) }
@@ -1636,8 +1653,9 @@ private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActi
                 if (earliest != null && latest != null && latest <= earliest) {
                     FormProblem("La hora final debe ser posterior a la inicial.")
                 } else {
-                    val freeDays = remember(pair, allHours, asOf, minimum, earliest, latest, weekends) {
-                        commonFreeTime(pair, asOf, allHours || timeFilter, minimum, earliest, latest, weekends)
+                    val freeDays = remember(pair, allHours, asOf, minimum, earliest, latest, weekends, pendingActivities) {
+                        val availability = pair.copy(viewer = pair.viewer + pendingActivities)
+                        commonFreeTime(availability, asOf, allHours || timeFilter, minimum, earliest, latest, weekends)
                     }
                     CommonFreeTimeView(freeDays, allHours || timeFilter, {
                         timeFilter = false
@@ -2031,7 +2049,6 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
     val context = LocalContext.current
     var cancelling by remember { mutableStateOf<PlanProposal?>(null) }
     var changing by remember { mutableStateOf<PlanProposal?>(null) }
-    var newSlot by remember { mutableStateOf<FreeSlot?>(null) }
     var calendarErrorFor by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
     val plans = Plans.upcoming(state.plans, now).filter { it.status != "cancelled" }
@@ -2103,17 +2120,26 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
             }
         }
     }
-    changing?.let { plan ->
-        val otherId = if (plan.recipientId == own) plan.senderId else plan.recipientId
-        val person = state.profiles.find { it.id == otherId }
-        if (person != null) {
-            fun close() { changing = null; newSlot = null }
-            val slot = newSlot
-            if (slot == null) CommonAvailabilitySheet(person, actions, { newSlot = it }, ::close)
-            else PlanSheet(person, slot, state, actions, plan, ::close)
-        }
-    }
+    changing?.let { plan -> ChangePlanFlow(plan, state, actions) { changing = null } }
     cancelling?.let { plan -> CancelPlanConfirmation(plan, { cancelling = null }, { actions.cancelPlan(plan.id); cancelling = null }) }
+}
+
+@Composable
+private fun ChangePlanFlow(
+    plan: PlanProposal, state: AccountState, actions: AccountActions,
+    pendingActivities: List<ScheduleDto> = emptyList(), close: () -> Unit
+) {
+    val otherId = if (plan.recipientId == state.profile?.id) plan.senderId else plan.recipientId
+    val person = state.profiles.find { it.id == otherId }
+    var slot by remember(plan.id) { mutableStateOf<FreeSlot?>(null) }
+    val selected = slot
+    when {
+        person == null -> Sheet(close, "Proponer otra hora") {
+            Text("No pudimos cargar la conexión.", color = TextSecondary)
+        }
+        selected == null -> CommonAvailabilitySheet(person, actions, { slot = it }, pendingActivities, close)
+        else -> PlanSheet(person, selected, state, actions, plan, close)
+    }
 }
 
 private fun planCalendarIntent(plan: PlanProposal): Intent? {

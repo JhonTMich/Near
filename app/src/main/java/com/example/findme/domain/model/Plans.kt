@@ -1,6 +1,7 @@
 package com.example.findme.domain.model
 
 import com.example.findme.data.model.PlanProposal
+import com.example.findme.data.model.ScheduleDto
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -38,6 +39,24 @@ object Plans {
         (plan.senderId == owner || plan.recipientId == owner) &&
             (plan.status == "accepted" || (plan.status == "pending" && plan.senderId == owner)) &&
             runCatching { Instant.parse(plan.endsAt).isAfter(now) }.getOrDefault(false)
+
+    fun clashWith(
+        plans: List<PlanProposal>, activities: List<ScheduleDto>, owner: String, zone: ZoneId, now: Instant
+    ): PlanProposal? = plans.firstOrNull { plan ->
+        val linkedId = when (owner) {
+            plan.senderId -> plan.senderScheduleId
+            plan.recipientId -> plan.recipientScheduleId
+            else -> return@firstOrNull false
+        }
+        if (plan.status != "accepted") return@firstOrNull false
+        val start = runCatching { Instant.parse(plan.startsAt) }.getOrNull()
+            ?.takeIf { it > now }?.atZone(zone) ?: return@firstOrNull false
+        val end = runCatching { Instant.parse(plan.endsAt) }.getOrNull()
+            ?.atZone(zone) ?: return@firstOrNull false
+        activities.asSequence().filter { it.id != linkedId && it.dayOfWeek in 1..7 }
+            .flatMap { it.occurrences(start.toLocalDate().minusDays(1), end.toLocalDate(), zone) }
+            .any { it.window.start.isBefore(end) && it.window.end.isAfter(start) }
+    }
 
     fun forActivity(plans: List<PlanProposal>, activityId: String, owner: String): PlanProposal? = plans.firstOrNull {
         it.status == "accepted" && ((it.senderId == owner && it.senderScheduleId == activityId) ||
