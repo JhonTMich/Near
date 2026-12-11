@@ -65,5 +65,8 @@ data class ConnectionPreference(
     val nickname: String? = null,
     @SerialName("share_schedule") val shareSchedule: Boolean = true,
     @SerialName("share_status") val shareStatus: Boolean = true,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault
+    @SerialName("availability_only") val availabilityOnly: Boolean = false
 )

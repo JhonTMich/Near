@@ -6,6 +6,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import kotlinx.serialization.json.put
@@ -220,10 +221,16 @@ class AccountRepository {
         }).decodeList<ScheduleDto>()
     }
 
-    suspend fun sharedSchedulesForAvailability(contactId: String): SharedSchedules? =
-        client.postgrest.rpc("shared_schedules_for_availability", buildJsonObject {
-            put("contact_id", contactId)
-        }).decodeList<SharedSchedules>().singleOrNull()
+    suspend fun sharedSchedulesForAvailability(contactId: String): SharedSchedules? {
+        val params = buildJsonObject { put("contact_id", contactId) }
+        val result = try {
+            client.postgrest.rpc("common_busy_windows", params)
+        } catch (error: PostgrestRestException) {
+            if (error.code != "PGRST202") throw error
+            client.postgrest.rpc("shared_schedules_for_availability", params)
+        }
+        return result.decodeList<SharedSchedules>().singleOrNull()
+    }
 
     suspend fun changeScheduleOccurrence(id: String, originalDate: String, change: ScheduleException?): ScheduleDto =
         client.postgrest.rpc("change_schedule_occurrence", buildJsonObject {
@@ -448,8 +455,14 @@ class AccountRepository {
         val nickname = preference.nickname?.trim()?.takeIf { it.isNotEmpty() }
         require(nickname == null || nickname.length <= 40) { "El apodo puede tener hasta 40 caracteres." }
         require(preference.ownerId == userId())
-        client.postgrest["connection_preferences"].upsert(preference.copy(nickname = nickname)) {
-            onConflict = "connection_id,owner_id"
+        val row = preference.copy(nickname = nickname)
+        try {
+            client.postgrest["connection_preferences"].upsert(row) { onConflict = "connection_id,owner_id" }
+        } catch (error: PostgrestRestException) {
+            if (row.availabilityOnly || error.code != "PGRST204") throw error
+            val legacy = kotlinx.serialization.json.JsonObject(
+                Json.encodeToJsonElement(row).jsonObject - "availability_only")
+            client.postgrest["connection_preferences"].upsert(legacy) { onConflict = "connection_id,owner_id" }
         }
     }
 

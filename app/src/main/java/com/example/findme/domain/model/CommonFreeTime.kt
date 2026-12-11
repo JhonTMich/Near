@@ -35,6 +35,7 @@ fun commonFreeTime(
         val end = through.atZone(contactZone).toLocalDate()
         row.occurrences(start, end, contactZone).toList()
     }).map { it.window.start.toInstant() to it.window.end.toInstant() }
+    val busyWindows = (busy + schedules.busy.map { Instant.parse(it.start) to Instant.parse(it.end) })
         .sortedBy { it.first }
 
     return (0L..6L).map { offset ->
@@ -54,7 +55,7 @@ fun commonFreeTime(
                 slots += FreeSlot(cursor.atZone(viewerZone), end.atZone(viewerZone))
             }
         }
-        for ((start, end) in busy) {
+        for ((start, end) in busyWindows) {
             if (end <= cursor) continue
             if (start >= dayEnd) break
             addSlot(start)

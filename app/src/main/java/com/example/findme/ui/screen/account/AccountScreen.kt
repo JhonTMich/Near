@@ -1569,7 +1569,7 @@ private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActi
                 Text("No pudimos consultar la disponibilidad.", color = TextSecondary)
                 TextButton(onClick = { retry++ }) { Text("Reintentar") }
             }
-            pair == null -> Text("Ambas personas deben compartir su horario en esta conexión.", color = TextSecondary)
+            pair == null -> Text("Ambas personas deben compartir su horario o disponibilidad en esta conexión.", color = TextSecondary)
             else -> {
                 TextButton(onClick = { showFilters = !showFilters }) {
                     Text(if (showFilters) "Ocultar filtros" else "Filtros · mínimo $minimum min")
