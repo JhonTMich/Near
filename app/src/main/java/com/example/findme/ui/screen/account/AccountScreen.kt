@@ -19,6 +19,7 @@ import com.example.findme.data.local.AppTheme
 import com.example.findme.data.local.KIND_REMINDER_CHOICES
 import com.example.findme.data.local.KindReminder
 import com.example.findme.data.local.ReminderKind
+import com.example.findme.data.local.QuickStatus
 import com.example.findme.ui.screen.UpdateState
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
@@ -678,6 +679,15 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             }
         }
     }
+    if (state.settings.quickStatuses.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.settings.quickStatuses.forEach { shortcut ->
+                SuggestionChip(onClick = { actions.setStatus(shortcut.text, shortcut.minutes) },
+                    label = { Text("${shortcut.text} · ${shortcut.minutes} min") }, enabled = !state.busy)
+            }
+        }
+    }
     val pause = state.pauses.covering(profile?.id, now.toLocalDate())
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Mi día", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
@@ -838,7 +848,7 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
         Choices(listOf("En camino a casa", "En casa", "Ocupado", "Disponible"), text, { text = it }) { it }
         Field(text, { text = it.take(120) }, "¿Qué estás haciendo?", placeholder = "Escribe tu propio estado")
         Text("¿Durante cuánto tiempo?", style = MaterialTheme.typography.titleSmall)
-        Choices(listOf(30L, 60L, 120L, 240L, -1L), minutes, { minutes = it }) { when { it < 0 -> "Hasta…"; it < 60 -> "$it min"; else -> "${it / 60} h" } }
+        Choices(QuickStatus.durations + -1L, minutes, { minutes = it }) { when { it < 0 -> "Hasta…"; it < 60 -> "$it min"; else -> "${it / 60} h" } }
         if (minutes < 0) {
             TimeField(until, { until = it }, "Hasta las")
             untilMinutes?.let {
@@ -854,6 +864,17 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
             val length = if (minutes < 0) StatusRepository.parseLocalTimeOrNull(until)?.let { StatusUntil.minutes(it, ZonedDateTime.now(zone)) } else minutes
             if (length != null) actions.setStatus(text, length)
         }, enabled = !state.busy && text.isNotBlank() && (minutes > 0 || untilMinutes != null), modifier = Modifier.fillMaxWidth()) { Text("Compartir estado") }
+        OutlinedButton(onClick = { actions.saveQuickStatus(QuickStatus(text.trim(), minutes)) },
+            enabled = !state.busy && text.isNotBlank() && minutes in QuickStatus.durations,
+            modifier = Modifier.fillMaxWidth()) { Text("Guardar atajo en Hoy") }
+        state.settings.quickStatuses.forEach { shortcut ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${shortcut.text} · ${shortcut.minutes} min", Modifier.weight(1f))
+                TextButton(onClick = { actions.deleteQuickStatus(shortcut.text) }, enabled = !state.busy) {
+                    Text("Quitar atajo")
+                }
+            }
+        }
         if (current != null) TextButton(onClick = { submitted = true; actions.clearStatus() }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Quitar estado y volver al horario") }
     }
 }

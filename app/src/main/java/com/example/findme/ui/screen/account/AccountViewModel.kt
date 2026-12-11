@@ -983,6 +983,16 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         snapshotMutex.withLock { saveCurrentCache() }
         publishWidgetSnapshot()
     }
+    override fun saveQuickStatus(status: QuickStatus) = perform {
+        val owner = repository.userId()
+        preferences.saveQuickStatus(owner, status.copy(text = status.text.trim()))
+        _state.update { it.copy(notice = "Atajo guardado en Hoy.") }
+    }
+
+    override fun deleteQuickStatus(text: String) = perform {
+        preferences.deleteQuickStatus(repository.userId(), text)
+    }
+
     override fun setStatus(text: String, minutes: Long) = perform {
         // First, so removing a place saved as a status by an older version cannot remove this one.
         com.example.findme.places.AutoPlaces.moveLegacyStatus(getApplication(), repository.userId())

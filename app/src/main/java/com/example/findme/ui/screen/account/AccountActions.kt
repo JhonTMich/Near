@@ -71,6 +71,8 @@ interface AccountActions {
     fun saveGroup(draftId: String, id: String?, name: String, members: Set<String>) {}
     fun deleteGroup(id: String) {}
     fun sendToGroup(groupId: String, message: QuickMessage) {}
+    fun saveQuickStatus(status: com.example.findme.data.local.QuickStatus) {}
+    fun deleteQuickStatus(text: String) {}
     fun setStatus(text: String, minutes: Long) {}
     fun clearStatus() {}
     fun invite() {}

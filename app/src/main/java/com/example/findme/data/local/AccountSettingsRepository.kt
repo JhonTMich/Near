@@ -9,10 +9,19 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** The whole app is either dark or light; there are no intermediate accents. */
 enum class AppTheme(val label: String) { Dark("Oscuro"), Light("Claro") }
 enum class AccountAlert { Activities, Statuses, Messages }
+
+@Serializable
+data class QuickStatus(val text: String, val minutes: Long) {
+    companion object {
+        val durations = listOf(30L, 60L, 120L, 240L)
+    }
+}
 data class AccountSettings(
     val activities: Boolean = true,
     val statuses: Boolean = true,
@@ -32,7 +41,8 @@ data class AccountSettings(
     /** Keeps your attendance to university and work activities; off until the person turns it on. */
     val attendance: Boolean = false,
     /** "yyyy-MM-dd" from which attendance counts, so the dates before turning it on are never missed. */
-    val attendanceSince: String? = null
+    val attendanceSince: String? = null,
+    val quickStatuses: List<QuickStatus> = emptyList()
 ) {
     /** How and when to remind of [kind]: a class on campus an hour before, a virtual one not at all. */
     fun reminderFor(kind: ReminderKind): KindReminder =
@@ -91,6 +101,27 @@ class AccountSettingsRepository(context: Context) {
     private fun streetKey(id: String) = booleanPreferencesKey("account_${id}_street_status")
     private fun attendanceKey(id: String) = booleanPreferencesKey("account_${id}_attendance")
     private fun attendanceSinceKey(id: String) = stringPreferencesKey("account_${id}_attendance_since")
+    private fun quickStatusKey(id: String) = stringPreferencesKey("account_${id}_quick_statuses")
+    private fun readQuickStatuses(value: String?): List<QuickStatus> =
+        value?.let { runCatching { Json.decodeFromString<List<QuickStatus>>(it) }.getOrNull() }.orEmpty()
+
+    suspend fun saveQuickStatus(id: String, status: QuickStatus) {
+        require(status.text.isNotBlank() && status.text.length <= 120 && status.minutes in QuickStatus.durations)
+        store.edit { prefs ->
+            val previous = readQuickStatuses(prefs[quickStatusKey(id)])
+            prefs[quickStatusKey(id)] = Json.encodeToString((listOf(status) + previous.filterNot {
+                it.text.equals(status.text, ignoreCase = true)
+            }).take(6))
+        }
+    }
+
+    suspend fun deleteQuickStatus(id: String, text: String) {
+        store.edit { prefs ->
+            val previous = readQuickStatuses(prefs[quickStatusKey(id)])
+            prefs[quickStatusKey(id)] = Json.encodeToString(previous.filterNot { it.text == text })
+        }
+    }
+
     private fun theme(value: String?) = AppTheme.entries.find { it.name == value } ?: AppTheme.Dark
     val theme = store.data.map { theme(it[themeKey]) }.distinctUntilChanged()
     fun settings(id: String) = store.data.map { prefs -> AccountSettings(
@@ -105,7 +136,8 @@ class AccountSettingsRepository(context: Context) {
         alarmSnoozeMinutes = prefs[alarmSnoozeKey(id)]?.takeIf { it in ALARM_SNOOZE_CHOICES } ?: ALARM_SNOOZE_CHOICES.first(),
         streetStatus = prefs[streetKey(id)] ?: false,
         attendance = prefs[attendanceKey(id)] ?: false,
-        attendanceSince = prefs[attendanceSinceKey(id)]
+        attendanceSince = prefs[attendanceSinceKey(id)],
+        quickStatuses = readQuickStatuses(prefs[quickStatusKey(id)])
     ) }.distinctUntilChanged()
     suspend fun setAlert(id: String, alert: AccountAlert, enabled: Boolean) {
         store.edit { it[alertKey(id, alert)] = enabled }
