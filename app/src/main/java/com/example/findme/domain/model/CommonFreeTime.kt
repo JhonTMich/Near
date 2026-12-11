@@ -1,6 +1,7 @@
 package com.example.findme.domain.model
 
 import com.example.findme.data.model.SharedSchedules
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -17,7 +18,10 @@ fun commonFreeTime(
     schedules: SharedSchedules,
     now: Instant,
     allHours: Boolean = false,
-    minimumMinutes: Long = 30
+    minimumMinutes: Long = 30,
+    earliest: LocalTime? = null,
+    latest: LocalTime? = null,
+    weekendsOnly: Boolean = false
 ): List<FreeDay> {
     val viewerZone = ZoneId.of(schedules.viewerZone)
     val contactZone = ZoneId.of(schedules.contactZone)
@@ -35,12 +39,16 @@ fun commonFreeTime(
 
     return (0L..6L).map { offset ->
         val date = firstDay.plusDays(offset)
+        if (weekendsOnly && date.dayOfWeek !in setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)) {
+            return@map FreeDay(date, emptyList())
+        }
         val rangeStart = if (allHours) date.atStartOfDay(viewerZone) else date.atTime(8, 0).atZone(viewerZone)
         val rangeEnd = if (allHours) date.plusDays(1).atStartOfDay(viewerZone)
-            else date.atTime(LocalTime.of(22, 0)).atZone(viewerZone)
-        val dayEnd = rangeEnd.toInstant()
+            else date.atTime(22, 0).atZone(viewerZone)
+        val dayStart = earliest?.let { maxOf(rangeStart, date.atTime(it).atZone(viewerZone)) } ?: rangeStart
+        val dayEnd = (latest?.let { minOf(rangeEnd, date.atTime(it).atZone(viewerZone)) } ?: rangeEnd).toInstant()
         val slots = mutableListOf<FreeSlot>()
-        var cursor = maxOf(firstMinute, rangeStart.toInstant())
+        var cursor = maxOf(firstMinute, dayStart.toInstant())
         fun addSlot(end: Instant) {
             if (Duration.between(cursor, end).toMinutes() >= minimumMinutes) {
                 slots += FreeSlot(cursor.atZone(viewerZone), end.atZone(viewerZone))

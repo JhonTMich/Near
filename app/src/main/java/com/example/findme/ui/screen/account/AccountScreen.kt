@@ -1509,6 +1509,12 @@ private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActi
     var loading by remember { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
     var allHours by rememberSaveable { mutableStateOf(false) }
+    var minimum by rememberSaveable { mutableLongStateOf(30) }
+    var timeFilter by rememberSaveable { mutableStateOf(false) }
+    var from by rememberSaveable { mutableStateOf("08:00") }
+    var until by rememberSaveable { mutableStateOf("22:00") }
+    var weekends by rememberSaveable { mutableStateOf(false) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     var asOf by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(lifecycle, person.id, retry) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1544,8 +1550,38 @@ private fun CommonAvailabilitySheet(person: AccountProfile, actions: AccountActi
             }
             pair == null -> Text("Ambas personas deben compartir su horario en esta conexión.", color = TextSecondary)
             else -> {
-                val freeDays = remember(pair, allHours, asOf) { commonFreeTime(pair, asOf, allHours) }
-                CommonFreeTimeView(freeDays, allHours, { allHours = it }, onPropose)
+                TextButton(onClick = { showFilters = !showFilters }) {
+                    Text(if (showFilters) "Ocultar filtros" else "Filtros · mínimo $minimum min")
+                }
+                if (showFilters) {
+                    ScheduleChoice("Duración mínima", listOf(30L, 45L, 60L, 90L, 120L, 180L), minimum,
+                        { minimum = it }) { "$it min" }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(weekends, { weekends = it })
+                        Text("Solo fines de semana")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(timeFilter, { timeFilter = it })
+                        Text("Elegir franja horaria")
+                    }
+                    if (timeFilter) {
+                        TimeField(from, { from = it }, "Desde")
+                        TimeField(until, { until = it }, "Hasta")
+                    }
+                }
+                val earliest = from.takeIf { timeFilter }?.let(StatusRepository::parseLocalTimeOrNull)
+                val latest = until.takeIf { timeFilter }?.let(StatusRepository::parseLocalTimeOrNull)
+                if (earliest != null && latest != null && latest <= earliest) {
+                    FormProblem("La hora final debe ser posterior a la inicial.")
+                } else {
+                    val freeDays = remember(pair, allHours, asOf, minimum, earliest, latest, weekends) {
+                        commonFreeTime(pair, asOf, allHours || timeFilter, minimum, earliest, latest, weekends)
+                    }
+                    CommonFreeTimeView(freeDays, allHours || timeFilter, {
+                        timeFilter = false
+                        allHours = it
+                    }, onPropose, minimum)
+                }
             }
         }
     }
