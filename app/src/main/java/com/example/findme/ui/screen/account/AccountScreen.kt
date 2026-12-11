@@ -20,6 +20,7 @@ import com.example.findme.data.local.KIND_REMINDER_CHOICES
 import com.example.findme.data.local.KindReminder
 import com.example.findme.data.local.ReminderKind
 import com.example.findme.data.local.QuickStatus
+import com.example.findme.data.local.DraftSync
 import com.example.findme.ui.screen.UpdateState
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
@@ -1081,11 +1082,24 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         SectionHeading(Icons.Default.Edit, "Borradores en este teléfono")
         state.scheduleDrafts.forEach { draft ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { openDraftId = draft.id }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
-                    Text(draft.activities.first().title.ifBlank { "Actividad sin título" })
+                Column(Modifier.weight(1f)) {
+                    Text(draft.activities.first().title.ifBlank { "Actividad sin título" },
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(when (draft.sync) {
+                        DraftSync.Draft -> "Borrador en este teléfono"
+                        DraftSync.Pending -> "Pendiente de sincronización"
+                        DraftSync.Synced -> "Sincronizado"
+                        DraftSync.Review -> "Necesita revisión"
+                    }, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = { actions.discardScheduleDraft(draft.id) }, enabled = !state.busy) {
-                    Text("Descartar")
+                if (draft.sync == DraftSync.Draft || draft.sync == DraftSync.Review) {
+                    TextButton(onClick = { openDraftId = draft.id }, enabled = !state.busy) {
+                        Text(if (draft.sync == DraftSync.Review) "Revisar" else "Editar")
+                    }
+                }
+                if (draft.sync != DraftSync.Pending) TextButton(
+                    onClick = { actions.discardScheduleDraft(draft.id) }, enabled = !state.busy) {
+                    Text(if (draft.sync == DraftSync.Synced) "Ocultar" else "Descartar")
                 }
             }
         }
@@ -1103,7 +1117,8 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     if (showEditor) ScheduleEditor(editing, day, date, today, state, actions) { showEditor = false }
     state.scheduleDrafts.firstOrNull { it.id == openDraftId }?.let { draft ->
         val original = state.schedules.find { it.id == draft.editingId }
-        ScheduleEditor(original, day, date, today, state, actions, draft) { openDraftId = null }
+        val editable = if (original == null && draft.sync == DraftSync.Review) draft.copy(editingId = null) else draft
+        ScheduleEditor(original, day, date, today, state, actions, editable) { openDraftId = null }
     }
     pendingDelete?.let { schedule ->
         val owner = state.profile?.id.orEmpty()

@@ -10,7 +10,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-data class ScheduleDraft(val id: String, val editingId: String?, val activities: List<ScheduleDto>)
+enum class DraftSync { Draft, Pending, Synced, Review }
+
+@Serializable
+data class ScheduleDraft(
+    val id: String,
+    val editingId: String?,
+    val activities: List<ScheduleDto>,
+    val sync: DraftSync = DraftSync.Draft,
+    val baseline: Map<String, ScheduleDto> = emptyMap()
+)
 
 internal object ScheduleDraftStore {
     private fun key(owner: String) = stringPreferencesKey("schedule_drafts_$owner")
@@ -27,6 +36,18 @@ internal object ScheduleDraftStore {
             val setting = key(owner)
             val drafts = decode(prefs[setting]).filterNot { it.id == draft.id }
             prefs[setting] = Json.encodeToString(listOf(draft) + drafts)
+        }
+    }
+
+    suspend fun mark(context: Context, owner: String, original: ScheduleDraft, status: DraftSync) {
+        context.dataStore.edit { prefs ->
+            val setting = key(owner)
+            val drafts = decode(prefs[setting])
+            if (original in drafts) prefs[setting] = Json.encodeToString(drafts.map {
+                if (it == original) it.copy(sync = status, baseline = emptyMap()) else it
+            }.let { rows ->
+                rows.filter { it.sync != DraftSync.Synced } + rows.filter { it.sync == DraftSync.Synced }.take(5)
+            })
         }
     }
 

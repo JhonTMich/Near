@@ -165,6 +165,8 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                     launch { activateAutoPlaces(id) }
                     // Show the last successful sync at once, then refresh it from the network.
                     restoreCache(id)
+                    ScheduleDraftStore.observe(getApplication(), id).first().filter { it.sync == DraftSync.Pending }
+                        .forEach { ScheduleEditWorker.enqueue(getApplication(), id, it.id) }
                     refresh()
                 }
                 // The token was renewed after failing: catch up with what changed meanwhile.
@@ -179,7 +181,16 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 val id = repository.auth.accountId() ?: return@collectLatest
                 preferences.settings(id).combine(ScheduleDraftStore.observe(getApplication(), id), ::Pair)
                     .collect { (settings, drafts) ->
-                        if (repository.auth.accountId() == id) _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
+                        if (repository.auth.accountId() == id) {
+                            val before = _state.value.scheduleDrafts
+                            _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
+                            if (drafts.any { next -> next.sync == DraftSync.Synced &&
+                                    before.any { it.id == next.id && it.sync == DraftSync.Pending } }) {
+                                // A worker updated the remote schedule while the editor was away.
+                                _state.first { !it.busy }
+                                refresh()
+                            }
+                        }
                     }
             }
         }
@@ -696,12 +707,37 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 if (error != null) throw IllegalArgumentException(error)
             }
 
-            val ownerId = repository.userId()
+            val ownerId = requireNotNull(repository.auth.accountId()) { "Inicia sesión para continuar." }
+            val followed = currentSchedules.singleOrNull { it.id == activities.first().id && it.sourceId != null }
+            val app = getApplication<Application>()
+            val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
+            val hasNetwork = connectivity?.let { manager ->
+                manager.getNetworkCapabilities(manager.activeNetwork)
+                    ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } == true
+
+            suspend fun queueEdit() {
+                val editedIds = activities.mapTo(mutableSetOf()) { it.id }
+                val original = currentSchedules.filter { it.id in editedIds }.associateBy { it.id }
+                val draft = ScheduleDraft(draftId, original.keys.singleOrNull(), activities, DraftSync.Pending, original)
+                ScheduleDraftStore.save(app, ownerId, draft)
+                ScheduleEditWorker.enqueue(app, ownerId, draft.id)
+                _state.update { it.copy(savedScheduleDraftId = draftId, notice = "Cambio pendiente de sincronización.") }
+            }
+            if (followed == null && (!hasNetwork || repository.auth.currentUserOrNull()?.id != ownerId)) {
+                queueEdit()
+                return@perform
+            }
+
             scheduleSync.beginWrite()
             try {
-                val followed = currentSchedules.singleOrNull { it.id == activities.first().id && it.sourceId != null }
                 val saved = if (followed == null) {
-                    repository.saveSchedules(activities.map { it.copy(userId = ownerId) })
+                    try {
+                        repository.saveSchedules(activities.map { it.copy(userId = ownerId) })
+                    } catch (_: java.io.IOException) {
+                        queueEdit()
+                        return@perform
+                    }
                 } else {
                     require(activities.size == 1) { "Edita una sola actividad sincronizada a la vez." }
                     val activity = activities.single()

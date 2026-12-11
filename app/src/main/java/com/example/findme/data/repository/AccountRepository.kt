@@ -230,6 +230,16 @@ class AccountRepository {
         return client.postgrest["personal_schedule"].upsert(payload) { select() }.decodeList<ScheduleDto>()
     }
 
+    suspend fun applyPendingScheduleEdit(owner: String, draft: com.example.findme.data.local.ScheduleDraft) {
+        require(owner == userId())
+        val wire = Json { encodeDefaults = true }
+        client.postgrest.rpc("apply_pending_schedule_edit", buildJsonObject {
+            put("account_id", owner)
+            put("rows", wire.encodeToJsonElement(draft.activities))
+            put("baseline", wire.encodeToJsonElement(draft.baseline))
+        })
+    }
+
     suspend fun importSchedules(activities: List<ScheduleDto>): List<ScheduleDto> {
         val ownerId = userId()
         require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
