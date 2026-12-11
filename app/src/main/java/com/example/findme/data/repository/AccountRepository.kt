@@ -208,9 +208,26 @@ class AccountRepository {
     suspend fun saveSchedules(activities: List<ScheduleDto>): List<ScheduleDto> {
         val ownerId = userId()
         require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
-        return client.postgrest["personal_schedule"].upsert(activities.map { it.copy(occurrenceExceptions = emptyMap()) }) {
-            select()
-        }.decodeList<ScheduleDto>()
+        val rows = activities.map { it.copy(occurrenceExceptions = emptyMap()) }
+        if (rows.none { it.travelMinutes > 0 }) {
+            // A legacy server can still save rows that have no travel setting. The explicit zero
+            // also lets an upgraded server clear an existing travel time.
+            try {
+                return saveScheduleRowsWithTravel(rows)
+            } catch (error: PostgrestRestException) {
+                if (error.code != "PGRST204") throw error
+                return client.postgrest["personal_schedule"].upsert(rows) { select() }.decodeList<ScheduleDto>()
+            }
+        }
+        return saveScheduleRowsWithTravel(rows)
+    }
+
+    private suspend fun saveScheduleRowsWithTravel(rows: List<ScheduleDto>): List<ScheduleDto> {
+        val payload = kotlinx.serialization.json.JsonArray(rows.map { row ->
+            kotlinx.serialization.json.JsonObject(Json.encodeToJsonElement(row).jsonObject +
+                ("travel_minutes" to kotlinx.serialization.json.JsonPrimitive(row.travelMinutes)))
+        })
+        return client.postgrest["personal_schedule"].upsert(payload) { select() }.decodeList<ScheduleDto>()
     }
 
     suspend fun importSchedules(activities: List<ScheduleDto>): List<ScheduleDto> {

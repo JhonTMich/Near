@@ -1002,6 +1002,10 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                         Icon(category.icon, null, Modifier.size(18.dp), tint = category.accentColor)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (schedule.travelMinutes > 0) {
+                                Text("Salir a las " + occurrence.window.start.minusMinutes(schedule.travelMinutes.toLong()).format(hourFormat),
+                                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
                             schedule.sourceOwnerId?.let { sourceOwner ->
                                 val sourceName = state.profiles.firstOrNull { it.id == sourceOwner }?.displayName
                                 Text(
@@ -1406,17 +1410,19 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     }
     var category by rememberSaveable { mutableStateOf(initial?.category ?: "university") }
     var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
+    var travelMinutes by rememberSaveable { mutableIntStateOf(initial?.travelMinutes ?: 0) }
+    val activityTravel = if (modality == "presencial" && existing?.sourceId == null) travelMinutes else 0
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
         id = editingId ?: UUID.nameUUIDFromBytes("$draftId:once".toByteArray(Charsets.UTF_8)).toString(),
         dayOfWeek = onceDate.dayOfWeek.value, startTime = start.trim(), endTime = end.trim(),
         title = title.trim(), location = location.trim(), category = category, modality = modality,
-        endsNextDay = endsNextDay, oneOffDate = onceText))
+        endsNextDay = endsNextDay, oneOffDate = onceText, travelMinutes = activityTravel))
     else selectedDays.map { day ->
         val id = editingId ?: UUID.nameUUIDFromBytes("$draftId:$day".toByteArray(Charsets.UTF_8)).toString()
         ScheduleDto(id = id, dayOfWeek = day, startTime = start.trim(), endTime = end.trim(),
             title = title.trim(), location = location.trim(), category = category, modality = modality,
-            endsNextDay = endsNextDay)
+            endsNextDay = endsNextDay, travelMinutes = activityTravel)
     }
     // Problems are only reported after a save attempt, so editing never flashes errors mid-way.
     val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
@@ -1429,7 +1435,7 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
     var showProblem by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText) { showProblem = false }
+    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes) { showProblem = false }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
@@ -1475,6 +1481,12 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
             Switch(checked = endsNextDay, onCheckedChange = null, colors = nearSwitchColors())
         }
         Field(location, { location = it.take(160) }, "Lugar o aula (opcional)")
+        if (modality == "presencial" && existing?.sourceId == null) {
+            ScheduleChoice("Tiempo de traslado", listOf(0) + (5..180 step 5).toList(), travelMinutes,
+                { travelMinutes = it }) { if (it == 0) "Sin traslado" else "$it min" }
+            if (travelMinutes > 0) Text("Near reserva ese tiempo y, si activaste los recordatorios de actividades, te avisa al salir.",
+                style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
         val feedback = problem?.takeIf { showProblem } ?: state.error?.takeIf { submitted }
         feedback?.let { FormProblem(it) }
         if (showProblem && planConflict != null) {

@@ -59,11 +59,18 @@ object ActivityReminders {
     }
 
     /** Each activity's lead time from the reminder chosen for its kind. */
-    fun minutesFor(settings: AccountSettings): (ScheduleDto) -> Int = { settings.reminderFor(ReminderKind.of(it)).minutes }
+    fun minutesFor(settings: AccountSettings): (ScheduleDto) -> Int = { schedule ->
+        schedule.travelMinutes.takeIf { it > 0 } ?: settings.reminderFor(ReminderKind.of(schedule)).minutes
+    }
 
     fun text(next: Next, minutes: Int): Pair<String, String> {
-        val lead = if (minutes >= 60) "${minutes / 60} h" else "$minutes min"
-        val title = "${next.schedule.title.trim()} empieza en $lead"
+        val lead = when {
+            minutes < 60 -> "$minutes min"
+            minutes % 60 == 0 -> "${minutes / 60} h"
+            else -> "${minutes / 60} h ${minutes % 60} min"
+        }
+        val label = next.schedule.title.trim()
+        val title = if (next.schedule.travelMinutes > 0) "Hora de salir · $label" else "$label empieza en $lead"
         val body = listOf("A las ${formatScheduleTime(next.schedule.startTime)}", next.schedule.location.trim())
             .filter { it.isNotEmpty() }.joinToString(" · ")
         return title to body
