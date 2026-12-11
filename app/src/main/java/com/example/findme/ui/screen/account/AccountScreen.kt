@@ -1989,6 +1989,8 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
     val own = state.profile?.id ?: return
     val context = LocalContext.current
     var cancelling by remember { mutableStateOf<PlanProposal?>(null) }
+    var changing by remember { mutableStateOf<PlanProposal?>(null) }
+    var newSlot by remember { mutableStateOf<FreeSlot?>(null) }
     var calendarErrorFor by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
     val plans = Plans.upcoming(state.plans, now).filter { it.status != "cancelled" }
@@ -2006,6 +2008,26 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
                     Text(Plans.whenText(plan.startsAt, plan.endsAt, zone).replaceFirstChar(Char::titlecase),
                         color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     if (plan.location.isNotBlank()) Text(plan.location, color = TextMuted, style = MaterialTheme.typography.bodySmall)
+                    val alternativeStart = plan.changeStartsAt
+                    val alternativeEnd = plan.changeEndsAt
+                    if (plan.status == "accepted" && plan.changeBy != null && alternativeStart != null &&
+                        alternativeEnd != null && runCatching { Instant.parse(alternativeStart) > now }.getOrDefault(false)) {
+                        Text("Hora alternativa · "+ Plans.whenText(alternativeStart, alternativeEnd, zone))
+                        if (plan.changeBy == own) {
+                            Text("Esperando respuesta de $other", color = TextSecondary)
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(onClick = { actions.answerPlanTime(plan.id, true, alternativeStart, alternativeEnd) },
+                                    enabled = !state.busy) { Text("Aceptar cambio") }
+                                TextButton(onClick = { actions.answerPlanTime(plan.id, false, alternativeStart, alternativeEnd) },
+                                    enabled = !state.busy) { Text("Conservar hora") }
+                            }
+                        }
+                    }
+                    if (runCatching { Instant.parse(plan.startsAt) > now }.getOrDefault(false) &&
+                        ((received && plan.status == "pending") || (plan.status == "accepted" && plan.changeBy != own))) {
+                        TextButton(onClick = { changing = plan }, enabled = !state.busy) { Text("Proponer otra hora") }
+                    }
                     when {
                         plan.status == "pending" && received -> {
                             Text("$other te lo propone", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
@@ -2040,6 +2062,16 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
             }
         }
     }
+    changing?.let { plan ->
+        val otherId = if (plan.recipientId == own) plan.senderId else plan.recipientId
+        val person = state.profiles.find { it.id == otherId }
+        if (person != null) {
+            fun close() { changing = null; newSlot = null }
+            val slot = newSlot
+            if (slot == null) CommonAvailabilitySheet(person, actions, { newSlot = it }, ::close)
+            else PlanSheet(person, slot, state, actions, plan, ::close)
+        }
+    }
     cancelling?.let { plan -> CancelPlanConfirmation(plan, { cancelling = null }, { actions.cancelPlan(plan.id); cancelling = null }) }
 }
 
@@ -2061,10 +2093,13 @@ private fun CancelPlanConfirmation(plan: PlanProposal, dismiss: () -> Unit, conf
         else "Se retirará la propuesta y se avisará a la otra persona.", dismiss, confirm)
 
 @Composable
-private fun PlanSheet(person: AccountProfile, slot: FreeSlot, state: AccountState, actions: AccountActions, dismiss: () -> Unit) {
+private fun PlanSheet(
+    person: AccountProfile, slot: FreeSlot, state: AccountState, actions: AccountActions,
+    change: PlanProposal? = null, dismiss: () -> Unit
+) {
     val draftId = rememberSaveable { UUID.randomUUID().toString() }
-    var title by rememberSaveable { mutableStateOf(Plans.TITLES.first()) }
-    var location by rememberSaveable { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf(change?.title ?: Plans.TITLES.first()) }
+    var location by rememberSaveable { mutableStateOf(change?.location.orEmpty()) }
     // Starts every 30 minutes inside the free slot, leaving at least 30 minutes before it ends.
     val firstStart = slot.start.truncatedTo(java.time.temporal.ChronoUnit.MINUTES).let { start ->
         val extra = (30 - start.minute % 30) % 30
@@ -2083,9 +2118,12 @@ private fun PlanSheet(person: AccountProfile, slot: FreeSlot, state: AccountStat
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
-    Sheet(dismiss, "Proponer un plan a ${person.displayName}", "Si acepta, se añadirá al horario de ambos.") {
-        Choices(Plans.TITLES, title, { title = it }) { it }
-        Field(title, { title = it.take(120) }, "¿Qué quieres proponer?")
+    Sheet(dismiss, if (change == null) "Proponer un plan a ${person.displayName}" else "Otra hora para «${change.title}»",
+        if (change?.status == "accepted") "La hora actual se conserva hasta que se acepte el cambio." else "") {
+        if (change == null) {
+            Choices(Plans.TITLES, title, { title = it }) { it }
+            Field(title, { title = it.take(120) }, "¿Qué quieres proponer?")
+        }
         Text(start.toLocalDate().longDate().replaceFirstChar(Char::titlecase), style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ScheduleChoice("Empieza", starts.indices.toList(), startIndex.coerceIn(starts.indices), { startIndex = it },
@@ -2094,9 +2132,13 @@ private fun PlanSheet(person: AccountProfile, slot: FreeSlot, state: AccountStat
                 if (it < 60) "$it min" else if (it % 60 == 0L) "${it / 60} h" else "${it / 60} h ${it % 60} min"
             }
         }
-        Field(location, { location = it.take(160) }, "Lugar (opcional)")
+        if (change == null) Field(location, { location = it.take(160) }, "Lugar (opcional)")
         (problem ?: state.error?.takeIf { submitted })?.let { FormProblem(it) }
-        Button(onClick = { submitted = true; actions.proposePlan(draftId, person.id, title, location, start.toInstant(), end.toInstant()) },
+        Button(onClick = {
+            submitted = true
+            if (change == null) actions.proposePlan(draftId, person.id, title, location, start.toInstant(), end.toInstant())
+            else actions.proposePlanTime(draftId, change.id, start.toInstant(), end.toInstant())
+        },
             enabled = !state.busy && problem == null, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Enviar propuesta")
         }

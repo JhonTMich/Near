@@ -312,6 +312,21 @@ class AccountRepository {
     suspend fun answerPlan(id: String, accept: Boolean): PlanProposal =
         client.postgrest.rpc("answer_plan", buildJsonObject { put("plan_id", id); put("accept", accept) }).decodeSingle<PlanProposal>()
 
+    suspend fun proposePlanTime(id: String, start: Instant, end: Instant): PlanProposal =
+        client.postgrest.rpc("propose_plan_time", buildJsonObject {
+            put("plan_id", id)
+            put("new_start", start.toString())
+            put("new_end", end.toString())
+        }).decodeSingle<PlanProposal>()
+
+    suspend fun answerPlanTime(id: String, accept: Boolean, start: String, end: String): PlanProposal =
+        client.postgrest.rpc("answer_plan_time", buildJsonObject {
+            put("plan_id", id)
+            put("accept", accept)
+            put("expected_start", start)
+            put("expected_end", end)
+        }).decodeSingle<PlanProposal>()
+
     suspend fun cancelPlan(id: String): PlanProposal =
         client.postgrest.rpc("cancel_plan", buildJsonObject { put("plan_id", id) }).decodeSingle<PlanProposal>()
 

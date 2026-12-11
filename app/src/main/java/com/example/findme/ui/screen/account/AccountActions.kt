@@ -47,6 +47,8 @@ interface AccountActions {
     fun notifyWhenFree(personId: String) {}
     fun cancelFreeAlert(personId: String) {}
     fun proposePlan(draftId: String, personId: String, title: String, location: String, start: java.time.Instant, end: java.time.Instant) {}
+    fun proposePlanTime(draftId: String, id: String, start: java.time.Instant, end: java.time.Instant) {}
+    fun answerPlanTime(id: String, accept: Boolean, start: String, end: String) {}
     fun answerPlan(id: String, accept: Boolean) {}
     fun cancelPlan(id: String) {}
     /** Saves the phone's current location as a place that shares [label] on arrival. */

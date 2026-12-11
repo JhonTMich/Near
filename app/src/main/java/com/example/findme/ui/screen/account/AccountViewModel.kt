@@ -821,6 +821,22 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         _state.update { old -> old.copy(plans = old.plans + plan, savedScheduleDraftId = draftId,
             notice = "Propuesta enviada a $name. Te avisaremos cuando responda.") }
     }
+    override fun proposePlanTime(draftId: String, id: String, start: Instant, end: Instant) = perform {
+        val owner = repository.userId()
+        val plan = repository.proposePlanTime(id, start, end)
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        _state.update { old -> old.copy(plans = old.plans.map { if (it.id == id) plan else it },
+            savedScheduleDraftId = draftId, notice = "Nueva hora propuesta.") }
+    }
+
+    override fun answerPlanTime(id: String, accept: Boolean, start: String, end: String) = perform {
+        val owner = repository.userId()
+        val plan = repository.answerPlanTime(id, accept, start, end)
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        _state.update { old -> old.copy(plans = old.plans.map { if (it.id == id) plan else it }) }
+        refreshAfterSave(if (accept) "Plan actualizado en ambos horarios." else "Respuesta enviada.")
+    }
+
     override fun answerPlan(id: String, accept: Boolean) = perform {
         val plan = repository.answerPlan(id, accept)
         _state.update { old -> old.copy(plans = old.plans.map { if (it.id == id) plan else it }) }

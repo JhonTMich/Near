@@ -17,5 +17,8 @@ data class PlanProposal(
     val status: String = "pending",
     @SerialName("answered_at") val answeredAt: String? = null,
     @SerialName("sender_schedule_id") val senderScheduleId: String? = null,
-    @SerialName("recipient_schedule_id") val recipientScheduleId: String? = null
+    @SerialName("recipient_schedule_id") val recipientScheduleId: String? = null,
+    @SerialName("change_by") val changeBy: String? = null,
+    @SerialName("change_starts_at") val changeStartsAt: String? = null,
+    @SerialName("change_ends_at") val changeEndsAt: String? = null
 )
