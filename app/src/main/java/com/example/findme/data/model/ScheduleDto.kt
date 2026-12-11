@@ -29,7 +29,9 @@ data class ScheduleDto(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     @SerialName("followed_customized") val followedCustomized: Boolean = false,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    @SerialName("travel_minutes") val travelMinutes: Int = 0
+    @SerialName("travel_minutes") val travelMinutes: Int = 0,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    @SerialName("cycle_week") val cycleWeek: Int = 0
 ) {
     val isOneOff: Boolean get() = oneOffDate != null
 }

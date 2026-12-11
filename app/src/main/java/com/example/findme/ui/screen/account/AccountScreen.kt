@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
@@ -90,6 +91,7 @@ import com.example.findme.domain.model.occurrencesOn
 import com.example.findme.data.model.ScheduleException
 import com.example.findme.data.model.SharedSchedules
 import com.example.findme.domain.model.commonFreeTime
+import com.example.findme.domain.model.cycleWeek
 import com.example.findme.domain.model.FreeSlot
 import com.example.findme.domain.model.Plans
 import com.example.findme.domain.model.StatusUntil
@@ -928,7 +930,8 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
-    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    var weekOffset by rememberSaveable { mutableIntStateOf(0) }
+    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
     var day by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
     var oneOff by remember { mutableStateOf<Pair<String, LocalDate>?>(null) }
     val dates = (0L..6L).map(monday::plusDays)
@@ -938,6 +941,17 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     val date = dates[day - 1]
     PageHeading("", "Horario", "")
     ProtectedTimeButton(state, actions)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { weekOffset-- }, enabled = weekOffset > -52) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Semana anterior")
+        }
+        TextButton(onClick = { weekOffset = 0; day = today.dayOfWeek.value }, modifier = Modifier.weight(1f)) {
+            Text((if (cycleWeek(monday) == 1) "Semana A" else "Semana B") + " · " + monday.format(shortDate))
+        }
+        IconButton(onClick = { weekOffset++ }, enabled = weekOffset < 52) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Semana siguiente")
+        }
+    }
     WeeklyScheduleHeader(dates, day, onDaySelected = { day = it }, activities = week.map { it.size })
     val occurrences = week[day - 1]
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1426,6 +1440,7 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     var category by rememberSaveable { mutableStateOf(initial?.category ?: "university") }
     var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
     var travelMinutes by rememberSaveable { mutableIntStateOf(initial?.travelMinutes ?: 0) }
+    var recurrence by rememberSaveable { mutableIntStateOf(initial?.cycleWeek ?: 0) }
     val activityTravel = if (modality == "presencial" && existing?.sourceId == null) travelMinutes else 0
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
@@ -1437,7 +1452,7 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         val id = editingId ?: UUID.nameUUIDFromBytes("$draftId:$day".toByteArray(Charsets.UTF_8)).toString()
         ScheduleDto(id = id, dayOfWeek = day, startTime = start.trim(), endTime = end.trim(),
             title = title.trim(), location = location.trim(), category = category, modality = modality,
-            endsNextDay = endsNextDay, travelMinutes = activityTravel)
+            endsNextDay = endsNextDay, travelMinutes = activityTravel, cycleWeek = recurrence)
     }
     // Problems are only reported after a save attempt, so editing never flashes errors mid-way.
     val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
@@ -1450,7 +1465,7 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
     var showProblem by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes) { showProblem = false }
+    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) { showProblem = false }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
@@ -1463,6 +1478,11 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
                 expanded = pickingDate, trailing = Icons.Default.Event)
             editingId == null -> ScheduleDays(selectedDays, { selectedDays = it })
             else -> ScheduleChoice("Día", (1..7).toList(), selectedDays.single(), { selectedDays = listOf(it) }) { days[it - 1] }
+        }
+        if (!once && existing?.sourceId == null) {
+            ScheduleChoice("Repetición", (0..2).toList(), recurrence, { recurrence = it }) {
+                when (it) { 1 -> "Solo semanas A"; 2 -> "Solo semanas B"; else -> "Cada semana" }
+            }
         }
         if (pickingDate) SingleDatePicker(onceDate, today, today.plusDays(366), dismiss = { pickingDate = false }) {
             onceText = it.toString(); pickingDate = false

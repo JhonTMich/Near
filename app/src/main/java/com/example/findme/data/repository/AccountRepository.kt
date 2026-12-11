@@ -209,23 +209,25 @@ class AccountRepository {
         val ownerId = userId()
         require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
         val rows = activities.map { it.copy(occurrenceExceptions = emptyMap()) }
-        if (rows.none { it.travelMinutes > 0 }) {
+        if (rows.none { it.travelMinutes > 0 || it.cycleWeek > 0 }) {
             // A legacy server can still save rows that have no travel setting. The explicit zero
             // also lets an upgraded server clear an existing travel time.
             try {
-                return saveScheduleRowsWithTravel(rows)
+                return saveScheduleRowsWithOptions(rows)
             } catch (error: PostgrestRestException) {
                 if (error.code != "PGRST204") throw error
                 return client.postgrest["personal_schedule"].upsert(rows) { select() }.decodeList<ScheduleDto>()
             }
         }
-        return saveScheduleRowsWithTravel(rows)
+        return saveScheduleRowsWithOptions(rows)
     }
 
-    private suspend fun saveScheduleRowsWithTravel(rows: List<ScheduleDto>): List<ScheduleDto> {
+    private suspend fun saveScheduleRowsWithOptions(rows: List<ScheduleDto>): List<ScheduleDto> {
+        val wire = Json { encodeDefaults = true }
         val payload = kotlinx.serialization.json.JsonArray(rows.map { row ->
-            kotlinx.serialization.json.JsonObject(Json.encodeToJsonElement(row).jsonObject +
-                ("travel_minutes" to kotlinx.serialization.json.JsonPrimitive(row.travelMinutes)))
+            kotlinx.serialization.json.JsonObject(wire.encodeToJsonElement(row).jsonObject +
+                ("travel_minutes" to kotlinx.serialization.json.JsonPrimitive(row.travelMinutes)) +
+                ("cycle_week" to kotlinx.serialization.json.JsonPrimitive(row.cycleWeek)))
         })
         return client.postgrest["personal_schedule"].upsert(payload) { select() }.decodeList<ScheduleDto>()
     }

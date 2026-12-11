@@ -34,7 +34,10 @@ fun commonFreeTime(
         val start = now.atZone(contactZone).toLocalDate().minusDays(1)
         val end = through.atZone(contactZone).toLocalDate()
         row.occurrences(start, end, contactZone).toList()
-    }).map { it.window.start.toInstant() to it.window.end.toInstant() }
+    }).map { occurrence ->
+        occurrence.window.start.toInstant().minusSeconds(occurrence.schedule.travelMinutes * 60L) to
+            occurrence.window.end.toInstant()
+    }
     val busyWindows = (busy + schedules.busy.map { Instant.parse(it.start) to Instant.parse(it.end) })
         .sortedBy { it.first }
 
