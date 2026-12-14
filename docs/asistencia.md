@@ -33,6 +33,12 @@ cada lugar indica qué actividades se hacen allí, así que no hace falta fijar 
 - La marca se envía con WorkManager en cuanto hay red (`AttendanceUploadWorker`), así que funciona sin conexión.
 - Solo tú ves tu asistencia. Se incluye en «Exportar mis datos».
 
+## Progreso y puntualidad
+
+En Perfil, elige un porcentaje mínimo entre 1 y 100. Near agrupa por título las clases y turnos registrados, sin distinguir mayúsculas. Si hay 8 asistencias y una falta, el porcentaje es 88 % y puedes faltar una vez más para mantener el 80 %. El cálculo usa solo las fechas marcadas y supone que las próximas ausencias son consecutivas.
+
+El resumen de la semana empieza el lunes. La puntualidad compara el inicio de la actividad con la primera detección local que registró el teléfono en la ventana de asistencia. Se excluyen las correcciones manuales y las fechas sin hora de detección. Un retraso en la detección puede afectar el resultado.
+
 ## Servidor
 
 Migración `20261123120000_asistencia_de_actividades.sql`:
