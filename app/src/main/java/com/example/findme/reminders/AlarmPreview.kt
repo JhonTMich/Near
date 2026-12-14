@@ -1,6 +1,7 @@
 package com.example.findme.reminders
 
 import android.app.*
+import androidx.core.content.edit
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -61,17 +62,19 @@ internal object AlarmPreview {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Próximas alarmas", NotificationManager.IMPORTANCE_LOW)
                 .apply { setSound(null, null); enableVibration(false) })
             val skip = PendingIntent.getBroadcast(context, 0, skipIntent(context, item), PendingIntent.FLAG_IMMUTABLE)
+            val view = NotificationHelper.openDate(context, item.start.toLocalDate())
             val notice = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification).setSilent(true).setOnlyAlertOnce(true)
                 .setVisibility(if (hide) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
                 .setContentTitle("Alarma a las ${item.remindAt.format(clock)}")
-                .setContentText("${item.schedule.title} · ${item.start.format(clock)}")
-                .setContentIntent(NotificationHelper.openSchedule(context)).setAutoCancel(true)
+                .setContentText(listOf(item.schedule.title, item.start.format(clock), item.schedule.location)
+                    .filter { it.isNotBlank() }.joinToString(" · "))
+                .setContentIntent(view).setAutoCancel(true)
                 .setTimeoutAfter((item.remindAt.toInstant().toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(1))
                 .addAction(R.drawable.ic_notification, "Omitir una vez", skip)
-                .addAction(R.drawable.ic_notification, "Ver horario", NotificationHelper.openSchedule(context)).build()
+                .addAction(R.drawable.ic_notification, "Ver actividad", view).build()
             try { manager.notify(id, notice) } catch (_: SecurityException) { }
         }
-        ledger.edit().putStringSet("shown", window.map { it.deliveryId }.toSet()).apply()
+        ledger.edit { putStringSet("shown", window.map { it.deliveryId }.toSet()) }
     }
 }

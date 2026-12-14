@@ -1032,6 +1032,16 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
     var day by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
+    LaunchedEffect(state.scheduleRevision) {
+        val date = state.scheduleDate ?: return@LaunchedEffect
+        val offset = java.time.temporal.ChronoUnit.WEEKS.between(
+            today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)),
+            date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)))
+        if (offset in -52L..52L) {
+            weekOffset = offset.toInt()
+            day = date.dayOfWeek.value
+        }
+    }
     var oneOff by remember { mutableStateOf<Pair<String, LocalDate>?>(null) }
     val dates = (0L..6L).map(monday::plusDays)
     val week = remember(state.schedules, monday, zone) {
@@ -1582,8 +1592,9 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
-    var showProblem by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) { showProblem = false }
+    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) {
+        mutableStateOf(false)
+    }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }

@@ -90,9 +90,6 @@ object ReminderAlarm {
         return if (later.isBefore(start)) later else start
     }
 
-    /** How long it rings before it stops by itself and leaves a normal reminder instead. */
-    const val TIMEOUT_MILLIS = 2 * 60 * 1000L
-
     internal const val ACTION_RING = "com.example.findme.reminders.RING"
     internal const val ACTION_STOP = "com.example.findme.reminders.STOP"
     internal const val ACTION_SNOOZE = "com.example.findme.reminders.SNOOZE"

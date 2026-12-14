@@ -44,6 +44,49 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalGlanceApi::class)
 @RunWith(AndroidJUnit4::class)
 class StatusWidgetRenderingTest {
+    @Test fun dayWidgetAndPreviewSkipOnlyThisOccurrence() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation
+            .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val repo = com.example.findme.data.local.AccountSettingsRepository(context)
+        val owner = java.util.UUID.randomUUID().toString()
+        val original = context.dataStore.data.first()
+        val zone = java.time.ZoneId.of("America/Lima")
+        val start = java.time.ZonedDateTime.now(zone).plusMinutes(20).withSecond(0).withNano(0)
+        val end = start.plusMinutes(30)
+        val row = ScheduleDto("math", owner, start.dayOfWeek.value, start.toLocalTime().toString(),
+            end.toLocalTime().toString(), "Matemática", "", endsNextDay = end.toLocalDate() != start.toLocalDate(), travelMinutes = 5)
+        val manager = requireNotNull(context.getSystemService(android.app.NotificationManager::class.java))
+        try {
+            repo.setKindReminder(owner, com.example.findme.data.local.ReminderKind.UNIVERSITY_ONSITE,
+                com.example.findme.data.local.KindReminder(10, true))
+            WidgetStore.publish(context, owner, listOf(AccountProfile(owner, "Yo")), listOf(row), emptyList())
+            val views = com.example.findme.widget.DayWidget().compose(context, id = AppWidgetId(-100005), size = DpSize(300.dp, 180.dp))
+            instrumentation.runOnMainSync {
+                val text = allText(views.apply(context, FrameLayout(context)))
+                assertTrue(text, "Matemática" in text && "Omitir alarma" in text && "Salir a las" in text)
+            }
+            val preview = kotlinx.coroutines.withTimeout(5_000) {
+                while (manager.activeNotifications.none { it.notification.channelId == "near_upcoming" }) kotlinx.coroutines.delay(100)
+                manager.activeNotifications.first { it.notification.channelId == "near_upcoming" }.notification
+            }
+            assertEquals(null, preview.deleteIntent)
+            preview.actions.first { it.title == "Omitir una vez" }.actionIntent.send()
+            val settings = kotlinx.coroutines.withTimeout(5_000) { repo.settings(owner).first { it.options.skipped.isNotEmpty() } }
+            val plan = com.example.findme.reminders.ReminderPlan.future(listOf(row), java.time.ZonedDateTime.now(zone), settings)
+            assertEquals(start.plusWeeks(1), plan.first { it.alarm }.start)
+            assertTrue(plan.first().departure)
+        } finally {
+            context.dataStore.edit { prefs ->
+                for (key in listOf(WidgetStore.cacheKey, WidgetStore.errorKey)) {
+                    original[key]?.let { prefs[key] = it } ?: prefs.remove(key)
+                }
+            }
+            com.example.findme.reminders.ActivityReminders.reschedule(context)
+        }
+    }
+
     @Test fun renders4x2AndIndependentPeople() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

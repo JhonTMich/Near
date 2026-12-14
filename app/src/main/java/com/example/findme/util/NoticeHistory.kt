@@ -1,5 +1,6 @@
 package com.example.findme.util
 
+import androidx.core.content.edit
 import android.content.Context
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -24,9 +25,9 @@ object NoticeHistory {
         val repeated = status && old.any { it.id == id && now - it.at in 0..60_000 }
         val keep = if (repeated) old.filterNot { it.id == id && now - it.at in 0..60_000 } else old
         val items = listOf(Entry(id, title, body, now)) + keep.take(49)
-        store(context).edit().putString(owner, Json.encodeToString(items)).apply()
+        store(context).edit { putString(owner, Json.encodeToString(items)) }
         return repeated
     }
 
-    fun clear(context: Context) = store(context).edit().clear().apply()
+    fun clear(context: Context) = store(context).edit { clear() }
 }

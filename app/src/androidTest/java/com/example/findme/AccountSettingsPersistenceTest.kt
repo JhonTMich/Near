@@ -34,6 +34,20 @@ class AccountSettingsPersistenceTest {
         }
     }
 
+    @Test fun personalizedAndSkippedRemindersSurviveReload() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = UUID.randomUUID().toString()
+        val store = AccountSettingsRepository(context)
+        val rules = listOf(KindReminder(85, true), KindReminder(180, false))
+        store.setKindReminder(owner, ReminderKind.WORK_ONSITE, rules.first())
+        store.updateOptions(owner) { it.copy(activityRules = mapOf("a" to rules), skipped = mapOf("key" to 100L)) }
+        val restored = AccountSettingsRepository(context).settings(owner).first()
+        assertEquals(rules, restored.options.activityRules["a"])
+        assertEquals(85, restored.reminderFor(ReminderKind.WORK_ONSITE).minutes)
+        assertEquals(100L, restored.options.skipped["key"])
+        assertTrue(store.settings(UUID.randomUUID().toString()).first().options.skipped.isEmpty())
+    }
+
     @Test fun firstRuleOnlyEnablesItsOwnTypeAndCanBeRemoved() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = AccountSettingsRepository(context)

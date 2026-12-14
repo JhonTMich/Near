@@ -3,6 +3,7 @@ package com.example.findme.reminders
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import androidx.core.content.edit
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -30,10 +31,8 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * "Prácticas empieza en 10 min": one alarm for the next of your own activities. When it fires it shows
- * the reminder (as a notification, or ringing as an alarm if the person chose it) and schedules the
- * following one. Your schedule and the switch are read from the widget
- * cache and the account settings, so it works with Near closed and without network.
+ * Independently arms the next ring, notification and preview. Each wake-up checks all pending
+ * occurrences against the current local schedule, even when the device is offline.
  */
 object ActivityReminders {
     data class Next(val schedule: ScheduleDto, val start: ZonedDateTime, val remindAt: ZonedDateTime,
@@ -111,7 +110,7 @@ object ActivityReminders {
         AlarmPreview.cancel(context)
         val alarms = context.getSystemService(AlarmManager::class.java)
         for (clock in listOf(true, false)) alarms?.cancel(intent(context, clock))
-        ledger(context).edit().clear().apply()
+        ledger(context).edit { clear() }
     }
 
     /** True when Android lets reminders arrive at the exact minute (Android 12+ asks the person). */
@@ -149,7 +148,7 @@ object ActivityReminders {
             if (at == null) alarms.cancel(operation)
             else scheduleAlarm(context, alarms, at.toInstant().toEpochMilli(), operation, clock)
         }
-        store.edit().putStringSet("pending", future.map { it.deliveryId }.toSet()).apply()
+        store.edit { putStringSet("pending", future.map { it.deliveryId }.toSet()) }
         AlarmPreview.sync(context, future, now, options.preview, options.privateAlarms)
         val valid = items.mapTo(mutableSetOf()) { it.key }
         if (options.snoozes.keys.any { it !in valid } || options.skipped.values.any { it < now.toInstant().toEpochMilli() }) {
