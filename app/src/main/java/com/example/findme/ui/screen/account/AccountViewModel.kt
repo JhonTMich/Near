@@ -594,6 +594,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             preferences.setReminders(id, enabled)
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
         }
     }
     override fun setKindReminder(kind: ReminderKind, reminder: KindReminder) {
@@ -603,6 +604,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             // An alarm is scheduled as a visible alarm clock, a notification as a plain exact alarm.
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
             if (!preferences.settings(id).first().anyAlarm) com.example.findme.reminders.ReminderAlarm.cancel(getApplication())
         }
     }
