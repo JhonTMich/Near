@@ -2594,9 +2594,10 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 Text("No hay actividades próximas con avisos configurados.", color = TextMuted,
                     style = MaterialTheme.typography.bodySmall)
             }
-            AccountSettingsSwitch("Activar avisos",
-                "También avisa si aún no llegas ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min después de que empiece una actividad presencial.",
+            AccountSettingsSwitch("Activar avisos", "Conserva tus ajustes cuando lo desactives.",
                 settings.reminders, actions::setReminders)
+            AccountSettingsSwitch("Avisar si aún no llego", "5 min después del inicio en un lugar guardado.",
+                settings.options.late) { on -> actions.updateOptions { it.copy(late = on) } }
             if (configured.isNotEmpty()) {
                 Column {
                     configured.forEach { kind ->
@@ -2676,7 +2677,7 @@ private fun ReminderEditor(
             }
         }
         Text("Anticipación", style = MaterialTheme.typography.titleSmall)
-        Choices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, { minutes = it }, ::reminderLeadTime)
+        DurationChoices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, lead = true) { minutes = it }
         Text("Forma de aviso", style = MaterialTheme.typography.titleSmall)
         Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
         if (duplicate) {
@@ -2698,7 +2699,39 @@ private fun ReminderEditor(
     }
 }
 
-private fun reminderLeadTime(minutes: Int) = if (minutes >= 60) "${minutes / 60} h antes" else "$minutes min antes"
+private fun durationText(minutes: Int) = when {
+    minutes < 60 -> "$minutes min"
+    minutes % 60 == 0 -> "${minutes / 60} h"
+    else -> "${minutes / 60} h ${minutes % 60} min"
+}
+
+private fun reminderLeadTime(minutes: Int) = "${durationText(minutes)} antes"
+
+@Composable
+private fun DurationChoices(quick: List<Int>, value: Int, lead: Boolean = false, select: (Int) -> Unit) {
+    var custom by rememberSaveable { mutableStateOf(false) }
+    Choices(quick + 0, if (value in quick) value else 0, {
+        if (it == 0) custom = true else select(it)
+    }) { if (it > 0) (if (lead) reminderLeadTime(it) else durationText(it)) else if (value in quick) "Personalizado" else durationText(value) }
+    if (custom) {
+        var hours by rememberSaveable { mutableIntStateOf(value / 60) }
+        var minutes by rememberSaveable { mutableIntStateOf(value % 60) }
+        val total = hours * 60 + minutes
+        AlertDialog(onDismissRequest = { custom = false }, title = { Text("Duración personalizada") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Elige entre 1 minuto y 3 horas.")
+                    ScheduleChoice("Horas", (0..3).toList(), hours, {
+                        hours = it
+                        if (hours == 3) minutes = 0
+                    }) { "$it h" }
+                    ScheduleChoice("Minutos", if (hours == 3) listOf(0) else (0..59).toList(), minutes, { minutes = it }) { "$it min" }
+                }
+            }, confirmButton = {
+                TextButton(enabled = total in 1..180, onClick = { select(total); custom = false }) { Text("Aplicar") }
+            }, dismissButton = { TextButton(onClick = { custom = false }) { Text("Cancelar") } })
+    }
+}
 
 /** Sound, vibration and snooze of the alarm mode. The sounds are the phone's own, chosen with Android's picker. */
 @Composable
@@ -2727,7 +2760,11 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
     }
     AccountSettingsSwitch("Vibrar", "", state.settings.alarmVibrate) { actions.setAlarmVibrate(it) }
     Text("Posponer", style = MaterialTheme.typography.titleSmall)
-    Choices(com.example.findme.data.local.ALARM_SNOOZE_CHOICES, state.settings.alarmSnoozeMinutes, actions::setAlarmSnoozeMinutes) { "$it min" }
+    DurationChoices(com.example.findme.data.local.ALARM_SNOOZE_CHOICES, state.settings.alarmSnoozeMinutes, select = actions::setAlarmSnoozeMinutes)
+    ScheduleChoice("Duración del sonido", listOf(30, 60, 120, 180, 300), state.settings.options.ringSeconds,
+        { seconds -> actions.updateOptions { it.copy(ringSeconds = seconds) } }) {
+        if (it < 60) "$it segundos" else "${it / 60} min"
+    }
     if (!fullScreen && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         Text("Android no deja que la alarma se muestre sobre la pantalla bloqueada; sonará, pero solo verás la notificación.",
             color = TextMuted, style = MaterialTheme.typography.bodySmall)

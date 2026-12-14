@@ -577,6 +577,16 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { preferences.setAlert(id, alert, enabled) }
     }
     override fun setTheme(theme: AppTheme) { viewModelScope.launch { preferences.setTheme(theme) } }
+    override fun updateOptions(edit: (com.example.findme.data.local.PersonalOptions) -> com.example.findme.data.local.PersonalOptions) {
+        val owner = repository.auth.currentUserOrNull()?.id ?: return
+        viewModelScope.launch {
+            preferences.updateOptions(owner, edit)
+            com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
+            com.example.findme.reminders.LateReminder.schedule(getApplication())
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
+        }
+    }
+
     override fun setReminders(enabled: Boolean) {
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch {

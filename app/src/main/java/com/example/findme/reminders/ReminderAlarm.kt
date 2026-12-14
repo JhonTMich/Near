@@ -56,25 +56,26 @@ object ReminderAlarm {
         val sound: String?,
         val vibrate: Boolean,
         val snoozeMinutes: Int,
+        val seconds: Int = 120,
         val token: String = java.util.UUID.randomUUID().toString()
     ) {
         val snoozeUntil: Instant? get() = snoozeUntil(Instant.now(), snoozeMinutes, startsAt)
 
         fun into(intent: Intent): Intent = intent.putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_BODY, body).putExtra(EXTRA_STARTS_AT, startsAt).putExtra(EXTRA_SOUND, sound)
-            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes).putExtra("token", token)
+            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes).putExtra("token", token).putExtra("seconds", seconds)
 
         companion object {
             fun from(intent: Intent?): Ringing? {
                 val id = intent?.getStringExtra(EXTRA_ID) ?: return null
                 return Ringing(id, intent.getStringExtra(EXTRA_TITLE).orEmpty(), intent.getStringExtra(EXTRA_BODY).orEmpty(),
                     intent.getLongExtra(EXTRA_STARTS_AT, 0L), intent.getStringExtra(EXTRA_SOUND),
-                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5), intent.getStringExtra("token") ?: id)
+                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5), intent.getIntExtra("seconds", 120), intent.getStringExtra("token") ?: id)
             }
 
             /** The ring for [id], with the sound, vibration and snooze the person chose. */
             fun of(id: String, title: String, body: String, startsAt: Long, settings: AccountSettings) =
-                Ringing(id, title, body, startsAt, settings.alarmSound, settings.alarmVibrate, settings.alarmSnoozeMinutes)
+                Ringing(id, title, body, startsAt, settings.alarmSound, settings.alarmVibrate, settings.alarmSnoozeMinutes, settings.options.ringSeconds)
         }
     }
 
@@ -221,7 +222,7 @@ class ReminderAlarmService : Service() {
         play(ringing.sound)
         if (ringing.vibrate) vibrate()
         handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout, ReminderAlarm.TIMEOUT_MILLIS)
+        handler.postDelayed(timeout, ringing.seconds.coerceIn(30, 300) * 1000L)
         // Over the lock screen the full-screen intent opens it; with the phone in use, open it directly if allowed.
         runCatching { startActivity(ReminderAlarmActivity.intent(this)) }
     }
