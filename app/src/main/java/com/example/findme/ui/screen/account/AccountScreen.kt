@@ -613,7 +613,31 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         today.firstOrNull { it.schedule.id == current.currentSchedule.id && !now.isBefore(it.window.start) && now.isBefore(it.window.end) }
     }?.takeIf { com.example.findme.domain.model.EndEarly.change(it, now) != null }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
     TodayHeading(state, now, onOpenPerson)
+    val upcoming = remember(state.schedules, state.settings, now) {
+        ReminderPlan.future(state.schedules, now, state.settings, includeSkipped = true).filter { it.alarm }
+    }
+    val skipped = state.settings.options.skipped
+    val first = upcoming.firstOrNull { it.key !in skipped }
+    if (first != null || upcoming.isNotEmpty()) Panel {
+        first?.let { item ->
+            val whenText = item.remindAt.format(DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
+            val left = java.time.Duration.between(now, item.remindAt).seconds
+            Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
+            Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}")
+            FlowRow {
+                TextButton(onClick = { actions.updateOptions { it.skip(item, true) } }) { Text("Omitir una vez") }
+                TextButton(onClick = { reminderTarget = item.schedule }) { Text("Editar avisos") }
+            }
+        }
+        upcoming.filter { it.key in skipped }.forEach { item ->
+            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
+                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+            }
+        }
+    }
     status?.let { current ->
         val title = when (current) {
             is UserCurrentStatus.FreeTime -> "Estoy libre"
@@ -939,6 +963,8 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -1051,6 +1077,10 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                                 Icon(Icons.Default.MoreVert, "Opciones de ${schedule.title}")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Avisos de esta actividad") }, onClick = {
+                                    menuOpen = false
+                                    reminderTarget = recurring
+                                })
                                 if (!recurring.isOneOff) DropdownMenuItem(text = { Text("Solo esta fecha") }, onClick = {
                                     menuOpen = false
                                     oneOff = recurring.id to occurrence.originalDate
@@ -2664,6 +2694,43 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 ReminderAlarmSettings(state, actions, fullScreen)
             }
         }
+    }
+}
+
+@Composable
+private fun ActivityAlerts(row: ScheduleDto, state: AccountState, actions: AccountActions, close: () -> Unit) {
+    val settings = state.settings
+    val saved = settings.options.activityRules[row.id]
+    var list by remember(row.id) { mutableStateOf(settings.rules(row)) }
+    var minutes by rememberSaveable { mutableIntStateOf(10) }
+    var alarm by rememberSaveable { mutableStateOf(true) }
+    fun save(rules: List<KindReminder>?) {
+        actions.updateOptions { options ->
+            options.copy(activityRules = if (rules == null) options.activityRules - row.id
+                else options.activityRules + (row.id to rules))
+        }
+        close()
+    }
+    Sheet(close, "Avisos de esta actividad", row.title) {
+        Text(if (saved == null) "Heredados del tipo de actividad" else "Personalizados en este teléfono")
+        if (!settings.reminders) TextButton(onClick = { actions.setReminders(true) }) { Text("Activar avisos en Near") }
+        list.sortedByDescending { it.minutes }.forEach { rule ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val type = if (rule.alarm) "Alarma" else "Notificación"
+                Text("$type · ${reminderLeadTime(rule.minutes)}", Modifier.weight(1f))
+                IconButton(onClick = { list = list - rule }) { Icon(Icons.Default.Close, "Quitar aviso de ${rule.minutes} min") }
+            }
+        }
+        if (list.isEmpty()) Text("Sin avisos de preparación")
+        HorizontalDivider()
+        DurationChoices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, lead = true) { minutes = it }
+        Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
+        OutlinedButton(onClick = { list = list.filterNot { it.minutes == minutes } + KindReminder(minutes, alarm) }) {
+            Text(if (list.any { it.minutes == minutes }) "Reemplazar aviso de ${durationText(minutes)}" else "Añadir aviso")
+        }
+        Button(onClick = { save(list) }, modifier = Modifier.fillMaxWidth()) { Text("Guardar avisos") }
+        TextButton(onClick = { save(null) }) { Text("Usar ajustes del tipo de actividad") }
+        TextButton(onClick = { save(emptyList()) }) { Text("Sin avisos para esta actividad") }
     }
 }
 

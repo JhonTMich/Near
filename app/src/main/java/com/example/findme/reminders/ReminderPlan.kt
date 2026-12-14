@@ -17,7 +17,7 @@ internal object ReminderPlan {
         return buildList {
             for (row in rows) {
                 val rules = settings.rules(row)
-                val travel = row.travelMinutes.takeIf { options.departure && it > 0 && rules.none { rule -> rule.minutes == it } }
+                val travel = row.travelMinutes.takeIf { options.departure && options.activityRules[row.id]?.isEmpty() != true && it > 0 && rules.none { rule -> rule.minutes == it } }
                 if (rules.isEmpty() && travel == null) continue
                 var cursor = from
                 // Include the next recurrence when this one is skipped or today's alarms are paused.

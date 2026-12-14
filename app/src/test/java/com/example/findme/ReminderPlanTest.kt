@@ -41,6 +41,15 @@ class ReminderPlanTest {
         assertFalse(ReminderPlan.future(listOf(b.copy(startTime = "09:55")), now, updated).any { it.snoozed })
     }
 
+    @Test fun customRulesOverrideKindAndAllowFreeTime() {
+        val row = a.copy(category = "free", travelMinutes = 10)
+        val rules = listOf(KindReminder(15, true), KindReminder(45, false))
+        val edited = settings.copy(options = PersonalOptions(activityRules = mapOf("a" to rules)))
+        assertEquals(listOf(45, 15, 10), ReminderPlan.future(listOf(row), now, edited).take(3).map { it.lead })
+        val disabled = settings.copy(options = PersonalOptions(activityRules = mapOf("a" to emptyList())))
+        assertTrue(ReminderPlan.future(listOf(row), now, disabled).isEmpty())
+    }
+
     @Test fun skippingDoesNotChangeNextWeek() {
         val first = ReminderPlan.future(rows, now, settings).first()
         val skipped = settings.copy(options = settings.options.skip(first, true))
