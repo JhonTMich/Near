@@ -55,25 +55,26 @@ object ReminderAlarm {
         val vibrate: Boolean,
         val snoozeMinutes: Int,
         val seconds: Int = 120,
+        val hide: Boolean = false,
         val token: String = java.util.UUID.randomUUID().toString()
     ) {
         val snoozeUntil: Instant? get() = snoozeUntil(Instant.now(), snoozeMinutes, startsAt)
 
         fun into(intent: Intent): Intent = intent.putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_BODY, body).putExtra(EXTRA_STARTS_AT, startsAt).putExtra(EXTRA_SOUND, sound)
-            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes).putExtra("token", token).putExtra("seconds", seconds)
+            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes).putExtra("token", token).putExtra("seconds", seconds).putExtra("hide", hide)
 
         companion object {
             fun from(intent: Intent?): Ringing? {
                 val id = intent?.getStringExtra(EXTRA_ID) ?: return null
                 return Ringing(id, intent.getStringExtra(EXTRA_TITLE).orEmpty(), intent.getStringExtra(EXTRA_BODY).orEmpty(),
                     intent.getLongExtra(EXTRA_STARTS_AT, 0L), intent.getStringExtra(EXTRA_SOUND),
-                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5), intent.getIntExtra("seconds", 120), intent.getStringExtra("token") ?: id)
+                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5), intent.getIntExtra("seconds", 120), intent.getBooleanExtra("hide", false), intent.getStringExtra("token") ?: id)
             }
 
             /** The ring for [id], with the sound, vibration and snooze the person chose. */
             fun of(id: String, title: String, body: String, startsAt: Long, settings: AccountSettings) =
-                Ringing(id, title, body, startsAt, settings.alarmSound, settings.alarmVibrate, settings.alarmSnoozeMinutes, settings.options.ringSeconds)
+                Ringing(id, title, body, startsAt, settings.alarmSound, settings.alarmVibrate, settings.alarmSnoozeMinutes, settings.options.ringSeconds, settings.options.privateAlarms)
         }
     }
 
@@ -240,7 +241,7 @@ class ReminderAlarmService : Service() {
         return NotificationCompat.Builder(this, NotificationHelper.Channel.Alarms.id)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(ringing.title).setContentText(ringing.body)
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(false).setAutoCancel(false)
+            .setVisibility(if (ringing.hide) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC).setOngoing(false).setAutoCancel(false)
             .setContentIntent(screen).setFullScreenIntent(screen, true)
             .setDeleteIntent(action(ReminderAlarm.ACTION_STOP, 7105))
             .apply { if (ringing.snoozeUntil != null) addAction(R.drawable.ic_notification, "Posponer ${ringing.snoozeMinutes} min", action(ReminderAlarm.ACTION_SNOOZE, 7104)) }

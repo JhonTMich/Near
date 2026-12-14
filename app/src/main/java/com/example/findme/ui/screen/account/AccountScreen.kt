@@ -15,6 +15,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.findme.BuildConfig
 import com.example.findme.reminders.ReminderAlarm
+import com.example.findme.reminders.ReminderPlan
+import com.example.findme.reminders.skip
 import com.example.findme.data.local.AccountAlert
 import com.example.findme.data.local.AppTheme
 import com.example.findme.data.local.KIND_REMINDER_CHOICES
@@ -2639,6 +2641,22 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 SettingsRow(Icons.Default.Alarm, "Permitir alarmas exactas") {
                     context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         "package:${context.packageName}".toUri()))
+                }
+            }
+            if (settings.anyAlarm) {
+                ScheduleChoice("Aviso silencioso antes de la alarma", listOf(0, 5, 10, 15, 30), settings.options.preview,
+                    { minutes -> actions.updateOptions { it.copy(preview = minutes) } }) {
+                    if (it == 0) "Desactivado" else "$it min antes"
+                }
+                AccountSettingsSwitch("Ocultar detalles al bloquear", "Oculta el nombre y el lugar de la alarma.",
+                    settings.options.privateAlarms) { on -> actions.updateOptions { it.copy(privateAlarms = on) } }
+                val today = now.toLocalDate().toString()
+                AccountSettingsSwitch("Pausar alarmas hoy", "Se reanudan mañana. Tu horario seguirá igual.",
+                    settings.options.pausedDay == today) { on -> actions.updateOptions { it.copy(pausedDay = if (on) today else null) } }
+                ReminderPlan.future(state.schedules, now, settings, true).filter { it.key in settings.options.skipped }.forEach { item ->
+                    TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
+                        Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+                    }
                 }
             }
             if (settings.anyAlarm) {

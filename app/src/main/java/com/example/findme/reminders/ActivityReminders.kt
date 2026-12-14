@@ -108,6 +108,7 @@ object ActivityReminders {
         Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun cancel(context: Context) {
+        AlarmPreview.cancel(context)
         val alarms = context.getSystemService(AlarmManager::class.java)
         for (clock in listOf(true, false)) alarms?.cancel(intent(context, clock))
         ledger(context).edit().clear().apply()
@@ -149,6 +150,7 @@ object ActivityReminders {
             else scheduleAlarm(context, alarms, at.toInstant().toEpochMilli(), operation, clock)
         }
         store.edit().putStringSet("pending", future.map { it.deliveryId }.toSet()).apply()
+        AlarmPreview.sync(context, future, now, options.preview, options.privateAlarms)
         val valid = items.mapTo(mutableSetOf()) { it.key }
         if (options.snoozes.keys.any { it !in valid } || options.skipped.values.any { it < now.toInstant().toEpochMilli() }) {
             repository.updateOptions(data.owner) { current ->
@@ -191,6 +193,7 @@ object ActivityReminders {
 
     internal suspend fun onAlarm(context: Context, intent: Intent) {
         if (intent.action != TEST_OWNER) {
+            if (intent.action == AlarmPreview.SKIP) AlarmPreview.skip(context, intent)
             reschedule(context)
             NearWidgets.updateAll(context)
             return

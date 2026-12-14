@@ -33,7 +33,10 @@ class ReminderAlarmActivity : ComponentActivity() {
             // Stopped from the notification, by the timeout or never started: nothing left to show.
             LaunchedEffect(ringing) { if (ringing == null) finish() }
             NearTheme(theme = theme) {
-                ringing?.let { AlarmScreen(it, onStop = { ReminderAlarm.stop(this) }, onSnooze = { ReminderAlarm.snooze(this) }) }
+                ringing?.let {
+                    val locked = getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+                    val shown = if (locked && it.hide) it.copy(title = "Alarma de Near", body = "") else it
+                    AlarmScreen(shown, onStop = { ReminderAlarm.stop(this) }, onSnooze = { ReminderAlarm.snooze(this) }) }
             }
         }
     }
