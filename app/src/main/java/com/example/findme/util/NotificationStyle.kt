@@ -107,7 +107,7 @@ object NotificationStyle {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         // notify() is asynchronous: the one just posted may not be listed yet, so it is added by hand.
         val listed = manager.activeNotifications.filter {
-            it.notification.group == group(channel) && it.id != summaryId(channel) && it.id != posted?.id
+            it.notification.visibility != android.app.Notification.VISIBILITY_SECRET && it.notification.group == group(channel) && it.id != summaryId(channel) && it.id != posted?.id
         }.map { child ->
             val extras = child.notification.extras
             Line(child.id, extras.getCharSequence(NotificationCompat.EXTRA_TITLE)?.toString().orEmpty(),

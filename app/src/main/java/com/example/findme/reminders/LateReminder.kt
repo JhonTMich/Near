@@ -73,7 +73,8 @@ object LateReminder {
     suspend fun fire(context: Context) {
         val data = WidgetStore.data(context) ?: return
         val owner = data.owner
-        if (!AccountSettingsRepository(context).settings(owner).first().let { it.reminders && it.options.late }) return
+        val settings = AccountSettingsRepository(context).settings(owner).first()
+        if (!settings.reminders || !settings.options.late) return
         val places = AutoPlaces.places(context, owner)
         val now = ZonedDateTime.now(zone(data.profiles.find { it.id == owner }?.timezone))
         val own = data.schedules.filter { it.userId == owner }
@@ -85,7 +86,7 @@ object LateReminder {
         }
         due(own, places, AutoPlaces.inside(context, owner), now).forEach { occurrence ->
             val (title, body) = text(occurrence, places)
-            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, id(occurrence), title, body)
+            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, id(occurrence), title, body, owner = owner, hide = settings.options.privateAlarms)
         }
     }
 

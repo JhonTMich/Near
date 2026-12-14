@@ -560,12 +560,12 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 when {
                     status is UserCurrentStatus.Override && state.settings.statuses ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.statusText(status.customLocation, status.customMessage))
+                            PushAlerts.statusText(status.customLocation, status.customMessage), owner = own)
                     status is UserCurrentStatus.InClass && state.settings.activities ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true)
+                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true, owner = own)
                     previous.startsWith("status:") && state.settings.statuses ->
-                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED)
+                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED, owner = own)
                 }
             }
         }

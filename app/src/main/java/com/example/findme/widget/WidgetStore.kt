@@ -61,6 +61,7 @@ object WidgetStore {
     }
 
     suspend fun clear(context: Context) {
+        com.example.findme.util.NoticeHistory.clear(context)
         context.dataStore.edit { it.remove(cacheKey); it.remove(errorKey) }
         WidgetBoundaryAlarm.reschedule(context)
         com.example.findme.reminders.ActivityReminders.cancel(context)

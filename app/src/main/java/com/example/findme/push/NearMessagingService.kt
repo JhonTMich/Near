@@ -67,7 +67,7 @@ class NearMessagingService : FirebaseMessagingService() {
             val reply = if (data["type"] == "message") NotificationHelper.Reply(owner, alert.person,
                 MessageReplies.suggestions(context, owner)) else null
             NotificationHelper.show(context, alert.channel, alert.id, alert.title, alert.text, reply,
-                alertAgain = data["type"] == "plan_cancelled")
+                alertAgain = data["type"] == "plan_cancelled", owner = owner)
         }
     }
 }

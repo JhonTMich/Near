@@ -2620,6 +2620,22 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         HorizontalDivider(color = CardBorder)
         AccountSettingsSwitch("Mensajes recibidos", "", state.settings.messages) { actions.setAlert(AccountAlert.Messages, it) }
         HorizontalDivider(color = CardBorder)
+        var history by remember { mutableStateOf(false) }
+        SettingsRow(Icons.Default.History, "Avisos recientes") { history = true }
+        if (history) Sheet({ history = false }, "Avisos recientes", "Últimas 24 horas en este teléfono") {
+            val entries = com.example.findme.util.NoticeHistory.recent(context, state.profile?.id.orEmpty())
+            if (entries.isEmpty()) Text("Aún no hay avisos.")
+            entries.forEach { entry ->
+                val time = Instant.ofEpochMilli(entry.at).atZone(ZoneId.systemDefault()).format(hourFormat)
+                Text("$time · ${entry.title}", style = MaterialTheme.typography.titleSmall)
+                Text(entry.body, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                HorizontalDivider()
+            }
+            if (entries.isNotEmpty()) TextButton(onClick = {
+                com.example.findme.util.NoticeHistory.clear(context)
+                history = false
+            }) { Text("Borrar historial") }
+        }
         AccountSettingsSwitch("Modo descanso", "Silencia los avisos de personas. Tus alarmas siguen activas.",
             state.settings.options.quiet) { on -> actions.updateOptions { it.copy(quiet = on) } }
         if (state.settings.options.quiet) {
