@@ -8,6 +8,7 @@ import java.time.temporal.TemporalAdjusters
 
 data class ScheduleOccurrence(val schedule: ScheduleDto, val originalDate: LocalDate, val window: ScheduleWindow) {
     val date: LocalDate get() = window.start.toLocalDate()
+    val leaveAt: ZonedDateTime get() = window.start.minusMinutes(schedule.travelMinutes.toLong())
 }
 
 /** Dates are interpreted in the schedule owner's zone. Overnight occurrences keep their original start date. */
@@ -56,3 +57,16 @@ fun ScheduleDto.nextOccurrence(after: ZonedDateTime): ScheduleOccurrence? {
         .filter { it.window.start.isAfter(after) }
         .minByOrNull { it.window.start.toInstant() }
 }
+
+/** Also includes trips starting the evening before an early appointment. */
+fun List<ScheduleDto>.withTravelOn(day: LocalDate, zone: ZoneId): List<ScheduleOccurrence> {
+    val end = day.plusDays(1).atStartOfDay(zone)
+    return flatMap { it.occurrences(day.minusDays(1), day.plusDays(1), zone).toList() }
+        .filter { it.window.end > day.atStartOfDay(zone) && it.leaveAt < end }
+        .sortedBy { it.leaveAt.toInstant() }
+}
+
+fun ScheduleOccurrence.insufficientTravel(others: List<ScheduleOccurrence>) =
+    schedule.travelMinutes > 0 && others.any {
+        it != this && it.window.end > leaveAt && it.window.start < window.start
+    }
