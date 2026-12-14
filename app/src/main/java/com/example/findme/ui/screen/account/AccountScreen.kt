@@ -188,6 +188,12 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                     }
                 }
             }
+            state.deleting.forEach { (id, title) ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Se eliminará $title", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { actions.undoDelete(id) }) { Text("Deshacer") }
+                }
+            }
             val activeAlarm by ReminderAlarm.ringing.collectAsStateWithLifecycle()
             activeAlarm?.let { alarm ->
                 val context = LocalContext.current
@@ -606,6 +612,10 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     val profile = state.profile
     val now = profileClock(profile?.zone() ?: ZoneId.systemDefault())
     val status = profile?.let { StatusRepository.calculateStatus(it.displayName, state.schedules, state.statuses, now.dayOfWeek.value, now) }
+    var editToday by remember { mutableStateOf<ScheduleDto?>(null) }
+    editToday?.let { original ->
+        ScheduleEditor(original, original.dayOfWeek, now.toLocalDate(), now.toLocalDate(), state, actions) { editToday = null }
+    }
     val today = state.schedules.occurrencesOn(now.toLocalDate(), now.zone)
     val next = today.firstOrNull { it.window.start.isAfter(now) }
     // Only your own scheduled activity can be ended; a shared status is changed with its own buttons.
@@ -753,10 +763,14 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             today.forEachIndexed { index, occurrence ->
                 if (index == nowIndex) NowMarker(now)
-                ActivityTimelineCard(occurrence.schedule,
+                Box(Modifier.clickable(enabled = !state.busy, onClickLabel = "Editar actividad") {
+                    editToday = state.schedules.find { it.id == occurrence.schedule.id }
+                }) {
+                    ActivityTimelineCard(occurrence.schedule, customColor = activityColors[state.settings.options.colors[occurrence.schedule.id]],
                     active = status is UserCurrentStatus.InClass && !now.isBefore(occurrence.window.start) &&
                         now.isBefore(occurrence.window.end) && status.currentSchedule.id == occurrence.schedule.id,
                     last = index == today.lastIndex, displayDay = now.dayOfWeek.value, compact = true)
+                }
             }
             if (nowIndex == today.size && now.toLocalDate() == today.last().window.end.toLocalDate()) NowMarker(now)
         }
@@ -958,16 +972,43 @@ private fun ProtectedTimeButton(state: AccountState, actions: AccountActions) {
     }
 }
 
+private val activityColors = mapOf(
+    "Coral" to Color(0xFFDF665E), "Naranja" to Color(0xFFE69034), "Verde" to Color(0xFF239873),
+    "Azul" to Color(0xFF438CED), "Violeta" to Color(0xFF9966DA), "Rosa" to Color(0xFFD859A0)
+)
+
 @Composable
 private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
-    var showEditor by rememberSaveable { mutableStateOf(false) }
+    var showEditor by remember { mutableStateOf(false) }
+    val zone = state.profile?.zone() ?: ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    var duplicate by remember { mutableStateOf<com.example.findme.data.local.ScheduleDraft?>(null) }
+    duplicate?.let { draft ->
+        ScheduleEditor(null, draft.activities.first().dayOfWeek, draft.activities.first().oneOffDate?.let(LocalDate::parse) ?: today,
+            today, state, actions, draft) { duplicate = null }
+    }
+    var colorTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    colorTarget?.let { row ->
+        Sheet({ colorTarget = null }, "Color en este teléfono", row.title) {
+            (listOf("Automático") + activityColors.keys).forEach { name ->
+                TextButton(onClick = {
+                    actions.updateOptions { options ->
+                        options.copy(colors = if (name in activityColors) options.colors + (row.id to name) else options.colors - row.id)
+                    }
+                    colorTarget = null
+                }) {
+                    Icon(Icons.Default.Circle, null, tint = activityColors[name] ?: ActivityCategory.fromKey(row.category).accentColor)
+                    Spacer(Modifier.width(10.dp))
+                    Text(name)
+                }
+            }
+        }
+    }
     var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
     var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
     reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
-    val zone = state.profile?.zone() ?: ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
     var day by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
@@ -1052,7 +1093,7 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         ScheduleTimeRow(if (occurrence.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)) {
             NearCard(padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 4.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(category.icon, null, Modifier.size(18.dp), tint = category.accentColor)
+                        Icon(category.icon, null, Modifier.size(18.dp), tint = activityColors[state.settings.options.colors[schedule.id]] ?: category.accentColor)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             if (schedule.travelMinutes > 0) {
@@ -1077,6 +1118,17 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                                 Icon(Icons.Default.MoreVert, "Opciones de ${schedule.title}")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Duplicar actividad") }, onClick = {
+                                    menuOpen = false
+                                    val copy = schedule.copy(id = "", userId = null, sourceId = null, sourceOwnerId = null,
+                                        occurrenceExceptions = emptyMap(), followedCustomized = false,
+                                        oneOffDate = schedule.oneOffDate?.let { maxOf(today, date.plusDays(1)).toString() })
+                                    duplicate = com.example.findme.data.local.ScheduleDraft(UUID.randomUUID().toString(), null, listOf(copy))
+                                })
+                                DropdownMenuItem(text = { Text("Cambiar color") }, onClick = {
+                                    menuOpen = false
+                                    colorTarget = recurring
+                                })
                                 DropdownMenuItem(text = { Text("Avisos de esta actividad") }, onClick = {
                                     menuOpen = false
                                     reminderTarget = recurring

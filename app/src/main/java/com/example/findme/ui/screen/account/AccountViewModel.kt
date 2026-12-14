@@ -46,6 +46,7 @@ import java.time.ZonedDateTime
 data class AccountState(
     val settings: AccountSettings = AccountSettings(),
     val lastSync: Instant? = null,
+    val deleting: Map<String, String> = emptyMap(),
     val alarmTestMessage: String? = null,
     val syncIssue: Boolean = false,
     val peopleRevision: Int = 0,
@@ -1075,7 +1076,27 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         publishWidgetSnapshot()
     }
 
-    override fun deleteSchedule(id: String) = perform {
+    override fun undoDelete(id: String) {
+        _state.update { it.copy(deleting = it.deleting - id) }
+    }
+
+    override fun deleteSchedule(id: String) {
+        val row = _state.value.schedules.find { it.id == id } ?: return
+        val owner = _state.value.profile?.id ?: return
+        if (id in _state.value.deleting) return
+        _state.update { it.copy(deleting = it.deleting + (id to row.title)) }
+        viewModelScope.launch {
+            delay(6_000)
+            while (_state.value.busy && id in _state.value.deleting) delay(150)
+            if (id !in _state.value.deleting || _state.value.profile?.id != owner) return@launch
+            undoDelete(id)
+            if (_state.value.schedules.find { it.id == id } == row) commitDeletion(id, owner)
+            else _state.update { it.copy(notice = "La actividad cambió. Revisa el horario antes de eliminarla.") }
+        }
+    }
+
+    private fun commitDeletion(id: String, owner: String) = perform {
+        if (repository.userId() != owner) return@perform
         val ownerId = repository.userId()
         scheduleSync.beginWrite()
         try {
