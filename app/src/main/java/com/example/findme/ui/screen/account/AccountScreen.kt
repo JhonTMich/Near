@@ -1582,8 +1582,9 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
-    var showProblem by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) { showProblem = false }
+    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) {
+        mutableStateOf(false)
+    }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
