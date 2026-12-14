@@ -208,7 +208,10 @@ object ActivityReminders {
                         body: String, startsAt: Long, alarm: Boolean) {
         val ringing = ReminderAlarm.Ringing.of(id, title, body, startsAt, settings)
         if (!alarm || !ReminderAlarm.ring(context, ringing)) {
-            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, "reminder:$id".hashCode(), title, body)
+            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, "reminder:$id".hashCode(), title, body,
+                owner = id.substringBefore(':', "").ifBlank { null }, hide = settings.options.privateAlarms)
+        } else if (startsAt > 0) {
+            com.example.findme.util.NoticeHistory.record(context, id.substringBefore(':'), "reminder:$id".hashCode(), title, body)
         }
     }
 }

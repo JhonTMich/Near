@@ -219,7 +219,7 @@ class ReminderAlarmService : Service() {
         } catch (_: RuntimeException) {
             // Android refused to keep it in the foreground: leave the plain reminder instead of failing silently.
             ReminderAlarm.setRinging(null)
-            NotificationHelper.show(this, NotificationHelper.Channel.Reminders, "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body)
+            NotificationHelper.show(this, NotificationHelper.Channel.Reminders, "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body, hide = ringing.hide)
             stopSelf()
             return
         }
@@ -302,7 +302,7 @@ class ReminderAlarmService : Service() {
         silence()
         ReminderAlarm.setRinging(null)
         if (missed && ringing != null) NotificationHelper.show(this, NotificationHelper.Channel.Reminders,
-            "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body)
+            "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body, hide = ringing.hide)
         if (waiting.isNotEmpty()) {
             start(waiting.removeFirst())
             return

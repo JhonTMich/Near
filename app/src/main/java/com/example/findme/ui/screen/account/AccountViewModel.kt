@@ -420,7 +420,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val current = _state.value
             if (remoteSignals != null && remotePreferences != null && remoteProfiles != null && remoteConnections != null) {
                 val newSignals = messageNotifications.update(id, signals, current.settings.messages)
-                current.controls.notifiable(newSignals).forEach { signal ->
+                current.controls.notifiable(newSignals).filterNot { current.settings.options.silenced(it.senderId) }.forEach { signal ->
                     val sender = profiles.find { it.id == signal.senderId }?.let(current.controls::nameOf) ?: "Tu gente"
                     NotificationHelper.showMessageNotification(getApplication(), signal.id, sender, signal.message,
                         NotificationHelper.Reply(id, signal.senderId, messages.map { it.message }.filter { it.trim().length in 1..240 }.distinct().take(5)))
@@ -555,17 +555,17 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             }
             val previous = knownStatuses.put(person.id, key)
             // A silenced person's changes are still tracked, so unsilencing does not replay them.
-            if (previous != null && previous != key && !controls.isMuted(person.id)) {
+            if (previous != null && previous != key && !controls.isMuted(person.id) && !state.settings.options.silenced(person.id)) {
                 val name = controls.nameOf(person)
                 when {
                     status is UserCurrentStatus.Override && state.settings.statuses ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.statusText(status.customLocation, status.customMessage))
+                            PushAlerts.statusText(status.customLocation, status.customMessage), owner = own)
                     status is UserCurrentStatus.InClass && state.settings.activities ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true)
+                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true, owner = own)
                     previous.startsWith("status:") && state.settings.statuses ->
-                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED)
+                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED, owner = own)
                 }
             }
         }

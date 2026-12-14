@@ -62,12 +62,12 @@ class NearMessagingService : FirebaseMessagingService() {
             // Only people this account is connected to (and still sees) can alert it.
             if (people.none { it.id == alert.person }) return
             val settings = AccountSettingsRepository(context).settings(owner).first()
-            if (auth.accountId() != owner || !PushAlerts.shouldShow(alert, settings, accountScreenVisible)) return
+            if (auth.accountId() != owner || settings.options.silenced(alert.person) || !PushAlerts.shouldShow(alert, settings, accountScreenVisible)) return
             // A received message can be answered from the notification.
             val reply = if (data["type"] == "message") NotificationHelper.Reply(owner, alert.person,
                 MessageReplies.suggestions(context, owner)) else null
             NotificationHelper.show(context, alert.channel, alert.id, alert.title, alert.text, reply,
-                alertAgain = data["type"] == "plan_cancelled")
+                alertAgain = data["type"] == "plan_cancelled", owner = owner)
         }
     }
 }
