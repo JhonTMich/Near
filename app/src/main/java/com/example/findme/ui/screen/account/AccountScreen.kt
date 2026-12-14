@@ -581,7 +581,8 @@ internal fun contactStatus(person: AccountProfile, state: AccountState,
 
 private fun connectedPeople(state: AccountState): List<AccountProfile> =
     state.profiles.filter { state.controls.forPerson(it.id) != null }
-        .sortedBy { state.controls.nameOf(it).lowercase() }
+        .sortedWith(compareBy<AccountProfile> { it.id !in state.settings.options.favorites }
+            .thenBy { state.controls.nameOf(it).lowercase() })
 
 @Composable
 private fun TodayHeading(state: AccountState, now: ZonedDateTime, onOpenPerson: (AccountProfile) -> Unit) {
@@ -1909,11 +1910,17 @@ private fun People(state: AccountState, actions: AccountActions) {
                                 StateChip(label, ink, background, Modifier.widthIn(max = 180.dp),
                                     dot = status is UserCurrentStatus.FreeTime || status is UserCurrentStatus.InClass)
                             }
+                            if (status is UserCurrentStatus.InClass) {
+                                Text("Termina en ${formatDurationMinutes(status.remainingMinutes)}",
+                                    color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
                             if (state.incomingVisibility[person.id]?.sharesSchedule == true && state.peopleSchedulesFresh) {
                                 DayStrip(schedules, person.zone())
                             }
                         }
-                        if (controls.isMuted(person.id)) Icon(Icons.Default.NotificationsOff, "Avisos silenciados",
+                        if (person.id in state.settings.options.favorites) Icon(Icons.Default.Star, "Favorito",
+                            Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        if (controls.isMuted(person.id) || (state.settings.options.mutedUntil[person.id] ?: 0L) > System.currentTimeMillis()) Icon(Icons.Default.NotificationsOff, "Avisos silenciados",
                             Modifier.size(18.dp), tint = TextMuted)
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextSecondary)
                     }
@@ -2613,6 +2620,17 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         HorizontalDivider(color = CardBorder)
         AccountSettingsSwitch("Mensajes recibidos", "", state.settings.messages) { actions.setAlert(AccountAlert.Messages, it) }
         HorizontalDivider(color = CardBorder)
+        AccountSettingsSwitch("Modo descanso", "Silencia los avisos de personas. Tus alarmas siguen activas.",
+            state.settings.options.quiet) { on -> actions.updateOptions { it.copy(quiet = on) } }
+        if (state.settings.options.quiet) {
+            TimeField(state.settings.options.quietFrom, { value ->
+                actions.updateOptions { it.copy(quietFrom = value) }
+            }, "Inicio del descanso")
+            TimeField(state.settings.options.quietUntil, { value ->
+                actions.updateOptions { it.copy(quietUntil = value) }
+            }, "Fin del descanso")
+            if (state.settings.options.quietFrom == state.settings.options.quietUntil) Text("Descanso durante todo el día")
+        }
         SettingsRow(Icons.Default.Alarm, "Alarmas y recordatorios") {
             accountSheet = AccountSheet.Reminders
         }

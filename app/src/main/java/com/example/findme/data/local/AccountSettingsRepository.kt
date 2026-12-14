@@ -33,12 +33,26 @@ data class PersonalOptions(
     val privateAlarms: Boolean = false,
     val minimumAttendance: Int = 80,
     val firstSeen: Map<String, Long> = emptyMap(),
+    val favorites: Set<String> = emptySet(),
+    val mutedUntil: Map<String, Long> = emptyMap(),
+    val quiet: Boolean = false,
+    val quietFrom: String = "22:00",
+    val quietUntil: String = "07:00",
     val colors: Map<String, String> = emptyMap(),
     val activityRules: Map<String, List<KindReminder>> = emptyMap(),
     val pausedDay: String? = null,
     val skipped: Map<String, Long> = emptyMap(),
     val snoozes: Map<String, Long> = emptyMap()
-)
+) {
+    fun silenced(person: String, now: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): Boolean {
+        if ((mutedUntil[person] ?: 0L) > now.toInstant().toEpochMilli()) return true
+        if (!quiet) return false
+        val time = now.toLocalTime()
+        val from = java.time.LocalTime.parse(quietFrom)
+        val until = java.time.LocalTime.parse(quietUntil)
+        return if (from < until) time >= from && time < until else time >= from || time < until
+    }
+}
 
 data class AccountSettings(
     val activities: Boolean = true,
