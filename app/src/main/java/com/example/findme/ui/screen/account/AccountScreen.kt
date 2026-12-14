@@ -14,6 +14,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.findme.BuildConfig
+import com.example.findme.reminders.ReminderAlarm
 import com.example.findme.data.local.AccountAlert
 import com.example.findme.data.local.AppTheme
 import com.example.findme.data.local.KIND_REMINDER_CHOICES
@@ -183,6 +184,15 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                             else Icon(Icons.Default.Refresh, "Actualizar", Modifier.size(20.dp))
                         }
                     }
+                }
+            }
+            val activeAlarm by ReminderAlarm.ringing.collectAsStateWithLifecycle()
+            activeAlarm?.let { alarm ->
+                val context = LocalContext.current
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Button(onClick = { ReminderAlarm.stop(context) }) { Text("Detener alarma") }
                 }
             }
             if (state.signedIn) HorizontalDivider(color = CardBorder)

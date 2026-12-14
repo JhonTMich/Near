@@ -55,20 +55,21 @@ object ReminderAlarm {
         val startsAt: Long,
         val sound: String?,
         val vibrate: Boolean,
-        val snoozeMinutes: Int
+        val snoozeMinutes: Int,
+        val token: String = java.util.UUID.randomUUID().toString()
     ) {
         val snoozeUntil: Instant? get() = snoozeUntil(Instant.now(), snoozeMinutes, startsAt)
 
         fun into(intent: Intent): Intent = intent.putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_BODY, body).putExtra(EXTRA_STARTS_AT, startsAt).putExtra(EXTRA_SOUND, sound)
-            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes)
+            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes).putExtra("token", token)
 
         companion object {
             fun from(intent: Intent?): Ringing? {
                 val id = intent?.getStringExtra(EXTRA_ID) ?: return null
                 return Ringing(id, intent.getStringExtra(EXTRA_TITLE).orEmpty(), intent.getStringExtra(EXTRA_BODY).orEmpty(),
                     intent.getLongExtra(EXTRA_STARTS_AT, 0L), intent.getStringExtra(EXTRA_SOUND),
-                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5))
+                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5), intent.getStringExtra("token") ?: id)
             }
 
             /** The ring for [id], with the sound, vibration and snooze the person chose. */
@@ -125,12 +126,12 @@ object ReminderAlarm {
 
     fun stop(context: Context) {
         if (current.value == null) return
-        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_STOP)) }
+        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_STOP).putExtra("target", current.value?.token)) }
     }
 
     fun snooze(context: Context) {
         if (current.value == null) return
-        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_SNOOZE)) }
+        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_SNOOZE).putExtra("target", current.value?.token)) }
     }
 
     private fun snoozeIntent(context: Context, ringing: Ringing? = null): PendingIntent {
@@ -179,6 +180,11 @@ class ReminderAlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val target = intent?.getStringExtra("target")
+        if (target != null && target != ReminderAlarm.ringing.value?.token) {
+            if (ReminderAlarm.ringing.value == null) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ReminderAlarm.ACTION_STOP -> finish(missed = false)
             ReminderAlarm.ACTION_SNOOZE -> {
@@ -225,12 +231,14 @@ class ReminderAlarmService : Service() {
         val screen = PendingIntent.getActivity(this, ReminderAlarm.NOTIFICATION_ID, ReminderAlarmActivity.intent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun action(action: String, request: Int) = PendingIntent.getService(this, request,
-            Intent(this, ReminderAlarmService::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            Intent(this, ReminderAlarmService::class.java).setAction(action)
+                .setData(Uri.fromParts("near", ringing.token, null)).putExtra("target", ringing.token), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, NotificationHelper.Channel.Alarms.id)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(ringing.title).setContentText(ringing.body)
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(false).setAutoCancel(false)
             .setContentIntent(screen).setFullScreenIntent(screen, true)
+            .setDeleteIntent(action(ReminderAlarm.ACTION_STOP, 7105))
             .apply { if (ringing.snoozeUntil != null) addAction(R.drawable.ic_notification, "Posponer ${ringing.snoozeMinutes} min", action(ReminderAlarm.ACTION_SNOOZE, 7104)) }
             .addAction(R.drawable.ic_notification, "Detener", action(ReminderAlarm.ACTION_STOP, 7105))
             .near(this, NotificationHelper.Channel.Alarms, stack = false)
