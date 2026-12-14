@@ -14,6 +14,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.findme.BuildConfig
+import com.example.findme.reminders.ReminderAlarm
+import com.example.findme.reminders.ReminderPlan
+import com.example.findme.reminders.skip
 import com.example.findme.data.local.AccountAlert
 import com.example.findme.data.local.AppTheme
 import com.example.findme.data.local.KIND_REMINDER_CHOICES
@@ -183,6 +186,15 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                             else Icon(Icons.Default.Refresh, "Actualizar", Modifier.size(20.dp))
                         }
                     }
+                }
+            }
+            val activeAlarm by ReminderAlarm.ringing.collectAsStateWithLifecycle()
+            activeAlarm?.let { alarm ->
+                val context = LocalContext.current
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Button(onClick = { ReminderAlarm.stop(context) }) { Text("Detener alarma") }
                 }
             }
             if (state.signedIn) HorizontalDivider(color = CardBorder)
@@ -601,7 +613,31 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         today.firstOrNull { it.schedule.id == current.currentSchedule.id && !now.isBefore(it.window.start) && now.isBefore(it.window.end) }
     }?.takeIf { com.example.findme.domain.model.EndEarly.change(it, now) != null }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
     TodayHeading(state, now, onOpenPerson)
+    val upcoming = remember(state.schedules, state.settings, now) {
+        ReminderPlan.future(state.schedules, now, state.settings, includeSkipped = true).filter { it.alarm }
+    }
+    val skipped = state.settings.options.skipped
+    val first = upcoming.firstOrNull { it.key !in skipped }
+    if (first != null || upcoming.isNotEmpty()) Panel {
+        first?.let { item ->
+            val whenText = item.remindAt.format(DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
+            val left = java.time.Duration.between(now, item.remindAt).seconds
+            Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
+            Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}")
+            FlowRow {
+                TextButton(onClick = { actions.updateOptions { it.skip(item, true) } }) { Text("Omitir una vez") }
+                TextButton(onClick = { reminderTarget = item.schedule }) { Text("Editar avisos") }
+            }
+        }
+        upcoming.filter { it.key in skipped }.forEach { item ->
+            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
+                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+            }
+        }
+    }
     status?.let { current ->
         val title = when (current) {
             is UserCurrentStatus.FreeTime -> "Estoy libre"
@@ -927,6 +963,8 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
     var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -1039,6 +1077,10 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                                 Icon(Icons.Default.MoreVert, "Opciones de ${schedule.title}")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Avisos de esta actividad") }, onClick = {
+                                    menuOpen = false
+                                    reminderTarget = recurring
+                                })
                                 if (!recurring.isOneOff) DropdownMenuItem(text = { Text("Solo esta fecha") }, onClick = {
                                     menuOpen = false
                                     oneOff = recurring.id to occurrence.originalDate
@@ -2576,7 +2618,7 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
             val upcoming = com.example.findme.reminders.ActivityReminders.upcoming(state.schedules, now, settings)
             if (upcoming != null) {
                 val time = upcoming.remindAt.format(DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.ROOT))
-                val alarm = settings.reminderFor(ReminderKind.of(upcoming.schedule)).alarm
+                val alarm = upcoming.alarm
                 Text("Próximo aviso: $time · ${upcoming.schedule.title}",
                     style = MaterialTheme.typography.bodyMedium)
                 Text(if (alarm) "Alarma" else "Notificación", color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2584,9 +2626,16 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 Text("No hay actividades próximas con avisos configurados.", color = TextMuted,
                     style = MaterialTheme.typography.bodySmall)
             }
-            AccountSettingsSwitch("Activar avisos",
-                "También avisa si aún no llegas ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min después de que empiece una actividad presencial.",
+            AccountSettingsSwitch("Activar avisos", "Conserva tus ajustes cuando lo desactives.",
                 settings.reminders, actions::setReminders)
+            AccountSettingsSwitch("Avisar si aún no llego", "5 min después del inicio en un lugar guardado.",
+                settings.options.late) { on -> actions.updateOptions { it.copy(late = on) } }
+            AccountSettingsSwitch("Avisar al salir", "Usa el tiempo de traslado sin cambiar la anticipación de tu alarma.",
+                settings.options.departure) { on -> actions.updateOptions { it.copy(departure = on) } }
+            if (settings.options.departure) AccountSettingsSwitch("Silenciar salida si ya llegué",
+                "Usa los lugares guardados de la misma categoría.", settings.options.skipAtDestination) { on ->
+                actions.updateOptions { it.copy(skipAtDestination = on) }
+            }
             if (configured.isNotEmpty()) {
                 Column {
                     configured.forEach { kind ->
@@ -2625,10 +2674,63 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 }
             }
             if (settings.anyAlarm) {
+                ScheduleChoice("Aviso silencioso antes de la alarma", listOf(0, 5, 10, 15, 30), settings.options.preview,
+                    { minutes -> actions.updateOptions { it.copy(preview = minutes) } }) {
+                    if (it == 0) "Desactivado" else "$it min antes"
+                }
+                AccountSettingsSwitch("Ocultar detalles al bloquear", "Oculta el nombre y el lugar de la alarma.",
+                    settings.options.privateAlarms) { on -> actions.updateOptions { it.copy(privateAlarms = on) } }
+                val today = now.toLocalDate().toString()
+                AccountSettingsSwitch("Pausar alarmas hoy", "Se reanudan mañana. Tu horario seguirá igual.",
+                    settings.options.pausedDay == today) { on -> actions.updateOptions { it.copy(pausedDay = if (on) today else null) } }
+                ReminderPlan.future(state.schedules, now, settings, true).filter { it.key in settings.options.skipped }.forEach { item ->
+                    TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
+                        Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+                    }
+                }
+            }
+            if (settings.anyAlarm) {
                 HorizontalDivider(color = CardBorder)
                 ReminderAlarmSettings(state, actions, fullScreen)
             }
         }
+    }
+}
+
+@Composable
+private fun ActivityAlerts(row: ScheduleDto, state: AccountState, actions: AccountActions, close: () -> Unit) {
+    val settings = state.settings
+    val saved = settings.options.activityRules[row.id]
+    var list by remember(row.id) { mutableStateOf(settings.rules(row)) }
+    var minutes by rememberSaveable { mutableIntStateOf(10) }
+    var alarm by rememberSaveable { mutableStateOf(true) }
+    fun save(rules: List<KindReminder>?) {
+        actions.updateOptions { options ->
+            options.copy(activityRules = if (rules == null) options.activityRules - row.id
+                else options.activityRules + (row.id to rules))
+        }
+        close()
+    }
+    Sheet(close, "Avisos de esta actividad", row.title) {
+        Text(if (saved == null) "Heredados del tipo de actividad" else "Personalizados en este teléfono")
+        if (!settings.reminders) TextButton(onClick = { actions.setReminders(true) }) { Text("Activar avisos en Near") }
+        list.sortedByDescending { it.minutes }.forEach { rule ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val type = if (rule.alarm) "Alarma" else "Notificación"
+                Text("$type · ${reminderLeadTime(rule.minutes)}", Modifier.weight(1f))
+                IconButton(onClick = { list = list - rule }) { Icon(Icons.Default.Close, "Quitar aviso de ${rule.minutes} min") }
+            }
+        }
+        if (list.isEmpty()) Text("Sin avisos de preparación")
+        HorizontalDivider()
+        DurationChoices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, lead = true) { minutes = it }
+        Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
+        OutlinedButton(onClick = { list = list.filterNot { it.minutes == minutes } + KindReminder(minutes, alarm) }) {
+            Text(if (list.any { it.minutes == minutes }) "Reemplazar aviso de ${durationText(minutes)}" else "Añadir aviso")
+        }
+        Button(onClick = { save(list) }, modifier = Modifier.fillMaxWidth()) { Text("Guardar avisos") }
+        TextButton(onClick = { save(null) }) { Text("Usar ajustes del tipo de actividad") }
+        TextButton(onClick = { save(emptyList()) }) { Text("Sin avisos para esta actividad") }
     }
 }
 
@@ -2666,7 +2768,7 @@ private fun ReminderEditor(
             }
         }
         Text("Anticipación", style = MaterialTheme.typography.titleSmall)
-        Choices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, { minutes = it }, ::reminderLeadTime)
+        DurationChoices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, lead = true) { minutes = it }
         Text("Forma de aviso", style = MaterialTheme.typography.titleSmall)
         Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
         if (duplicate) {
@@ -2688,7 +2790,39 @@ private fun ReminderEditor(
     }
 }
 
-private fun reminderLeadTime(minutes: Int) = if (minutes >= 60) "${minutes / 60} h antes" else "$minutes min antes"
+private fun durationText(minutes: Int) = when {
+    minutes < 60 -> "$minutes min"
+    minutes % 60 == 0 -> "${minutes / 60} h"
+    else -> "${minutes / 60} h ${minutes % 60} min"
+}
+
+private fun reminderLeadTime(minutes: Int) = "${durationText(minutes)} antes"
+
+@Composable
+private fun DurationChoices(quick: List<Int>, value: Int, lead: Boolean = false, select: (Int) -> Unit) {
+    var custom by rememberSaveable { mutableStateOf(false) }
+    Choices(quick + 0, if (value in quick) value else 0, {
+        if (it == 0) custom = true else select(it)
+    }) { if (it > 0) (if (lead) reminderLeadTime(it) else durationText(it)) else if (value in quick) "Personalizado" else durationText(value) }
+    if (custom) {
+        var hours by rememberSaveable { mutableIntStateOf(value / 60) }
+        var minutes by rememberSaveable { mutableIntStateOf(value % 60) }
+        val total = hours * 60 + minutes
+        AlertDialog(onDismissRequest = { custom = false }, title = { Text("Duración personalizada") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Elige entre 1 minuto y 3 horas.")
+                    ScheduleChoice("Horas", (0..3).toList(), hours, {
+                        hours = it
+                        if (hours == 3) minutes = 0
+                    }) { "$it h" }
+                    ScheduleChoice("Minutos", if (hours == 3) listOf(0) else (0..59).toList(), minutes, { minutes = it }) { "$it min" }
+                }
+            }, confirmButton = {
+                TextButton(enabled = total in 1..180, onClick = { select(total); custom = false }) { Text("Aplicar") }
+            }, dismissButton = { TextButton(onClick = { custom = false }) { Text("Cancelar") } })
+    }
+}
 
 /** Sound, vibration and snooze of the alarm mode. The sounds are the phone's own, chosen with Android's picker. */
 @Composable
@@ -2717,7 +2851,11 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
     }
     AccountSettingsSwitch("Vibrar", "", state.settings.alarmVibrate) { actions.setAlarmVibrate(it) }
     Text("Posponer", style = MaterialTheme.typography.titleSmall)
-    Choices(com.example.findme.data.local.ALARM_SNOOZE_CHOICES, state.settings.alarmSnoozeMinutes, actions::setAlarmSnoozeMinutes) { "$it min" }
+    DurationChoices(com.example.findme.data.local.ALARM_SNOOZE_CHOICES, state.settings.alarmSnoozeMinutes, select = actions::setAlarmSnoozeMinutes)
+    ScheduleChoice("Duración del sonido", listOf(30, 60, 120, 180, 300), state.settings.options.ringSeconds,
+        { seconds -> actions.updateOptions { it.copy(ringSeconds = seconds) } }) {
+        if (it < 60) "$it segundos" else "${it / 60} min"
+    }
     if (!fullScreen && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         Text("Android no deja que la alarma se muestre sobre la pantalla bloqueada; sonará, pero solo verás la notificación.",
             color = TextMuted, style = MaterialTheme.typography.bodySmall)

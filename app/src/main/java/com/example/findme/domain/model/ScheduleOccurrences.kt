@@ -50,7 +50,8 @@ fun List<ScheduleDto>.occurrencesOn(date: LocalDate, zone: ZoneId): List<Schedul
 fun ScheduleDto.nextOccurrence(after: ZonedDateTime): ScheduleOccurrence? {
     val from = after.toLocalDate()
     val interval = if (cycleWeek == 0) 1L else 2L
-    val lastRecurring = from.plusWeeks((occurrenceExceptions.size.toLong() + 1) * interval)
+    val lastRecurring = oneOffDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        ?: from.plusWeeks((occurrenceExceptions.size.toLong() + 1) * interval)
     return occurrences(from, lastRecurring, after.zone)
         .filter { it.window.start.isAfter(after) }
         .minByOrNull { it.window.start.toInstant() }
