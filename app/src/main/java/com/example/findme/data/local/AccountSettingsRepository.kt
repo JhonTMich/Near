@@ -31,6 +31,8 @@ data class PersonalOptions(
     val departure: Boolean = true,
     val skipAtDestination: Boolean = false,
     val privateAlarms: Boolean = false,
+    val minimumAttendance: Int = 80,
+    val firstSeen: Map<String, Long> = emptyMap(),
     val colors: Map<String, String> = emptyMap(),
     val activityRules: Map<String, List<KindReminder>> = emptyMap(),
     val pausedDay: String? = null,

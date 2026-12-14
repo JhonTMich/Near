@@ -37,6 +37,25 @@ object Attendance {
         val rate: Int? get() = (attended + missed).takeIf { it > 0 }?.let { attended * 100 / it }
     }
 
+    /** Additional consecutive misses allowed with no new presences and no rounding. */
+    fun remainingAbsences(present: Int, absent: Int, target: Int): Int {
+        require(target in 1..100)
+        return (present * 100 / target - present - absent).coerceAtLeast(0)
+    }
+
+    data class Week(val present: Int, val absent: Int, val onTime: Int, val observed: Int)
+
+    fun week(days: List<Day>, firstSeen: Map<String, Long>, today: LocalDate): Week {
+        val monday = today.minusDays(today.dayOfWeek.value - 1L)
+        val thisWeek = days.filter { it.occurrence.date in monday..today }
+        val present = thisWeek.filter { it.mark == Mark.Attended }
+        val times = present.filterNot { it.manual }.mapNotNull { day ->
+            val item = day.occurrence
+            firstSeen["${item.schedule.id}:${item.originalDate}"]?.let { it <= item.window.start.toInstant().toEpochMilli() }
+        }
+        return Week(present.size, thisWeek.count { it.mark == Mark.Missed }, times.count { it }, times.size)
+    }
+
     fun counted(schedule: ScheduleDto) = schedule.category in CATEGORIES
 
     /** Tracked by itself: in person and with at least one saved place of its category. */

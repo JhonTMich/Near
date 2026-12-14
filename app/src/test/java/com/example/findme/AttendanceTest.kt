@@ -31,6 +31,13 @@ class AttendanceTest {
     private val places = listOf(campus, home)
     private val clase = activity("clase", "09:00", "11:00")
 
+    @Test fun absenceBudgetDoesNotRoundUp() {
+        assertEquals(2, Attendance.remainingAbsences(8, 0, 80))
+        assertEquals(1, Attendance.remainingAbsences(8, 1, 80))
+        assertEquals(0, Attendance.remainingAbsences(7, 2, 80))
+        assertEquals(0, Attendance.remainingAbsences(9, 0, 100))
+    }
+
     @Test fun placesHoldActivitiesByCategory() {
         assertEquals(listOf(campus), AutoPlaces.placesFor(clase, places))
         assertTrue(AutoPlaces.placesFor(clase.copy(modality = "virtual"), places).isEmpty())

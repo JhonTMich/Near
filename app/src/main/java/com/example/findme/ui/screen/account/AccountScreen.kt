@@ -14,6 +14,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.findme.BuildConfig
+import com.example.findme.attendance.Attendance
 import com.example.findme.reminders.ReminderAlarm
 import com.example.findme.reminders.ReminderPlan
 import com.example.findme.reminders.skip
@@ -3138,11 +3139,35 @@ private fun AttendancePanel(state: AccountState, actions: AccountActions) {
         val zone = state.profile?.zone() ?: ZoneId.systemDefault()
         val now = profileClock(zone)
         val since = state.settings.attendanceSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: now.toLocalDate()
-        val summaries = remember(state.schedules, state.autoPlaces, state.attendance, since, now.toLocalDate(), now.hour) {
+        val summaries = remember(state.schedules, state.autoPlaces, state.attendance, since, now.toLocalDate(), now.hour, now.minute) {
             com.example.findme.attendance.Attendance.summaries(state.schedules, state.autoPlaces, state.attendance, since, now)
         }
         if (summaries.isEmpty()) Text("Aún no terminó ninguna clase o turno desde el ${since.longDate()}.",
             color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+        if (summaries.isNotEmpty()) {
+            val target = state.settings.options.minimumAttendance
+            ScheduleChoice("Asistencia mínima", (1..100).toList().reversed(), target,
+                { value -> actions.updateOptions { it.copy(minimumAttendance = value) } }) { "$it %" }
+            val week = Attendance.week(summaries.flatMap { it.days }, state.settings.options.firstSeen, now.toLocalDate())
+            Text("Esta semana · ${week.present} asistencias y ${week.absent} faltas", style = MaterialTheme.typography.titleSmall)
+            Text(if (week.observed > 0) "Llegada detectada a tiempo en ${week.onTime} de ${week.observed} registros automáticos."
+                else "Aún no hay horas de llegada detectadas esta semana.", style = MaterialTheme.typography.bodySmall)
+            Text("La detección del teléfono puede retrasarse. Las marcas manuales quedan fuera de la puntualidad.",
+                style = MaterialTheme.typography.bodySmall, color = TextMuted)
+            summaries.groupBy { it.schedule.title.trim().lowercase() }.values.forEach { group ->
+                val present = group.sumOf { it.attended }
+                val absent = group.sumOf { it.missed }
+                if (present + absent > 0) {
+                    val rate = 100 * present / (present + absent)
+                    val remaining = Attendance.remainingAbsences(present, absent, target)
+                    val label = if (rate < target) "Por debajo de la meta de $target %"
+                        else "Puedes faltar $remaining veces seguidas y mantener el $target %"
+                    Text("${group.first().schedule.title} · $rate %", style = MaterialTheme.typography.titleSmall)
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+            }
+            Text("Toca una actividad para revisar o corregir fechas.", style = MaterialTheme.typography.bodySmall)
+        }
         summaries.forEach { summary -> AttendanceRow(summary, state, actions) }
     }
 }
@@ -3162,10 +3187,10 @@ private fun AttendanceRow(summary: com.example.findme.attendance.Attendance.Summ
             ).joinToString(" · "), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
         Text(summary.rate?.let { "$it %" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-            color = when { summary.rate == null -> TextMuted; summary.rate!! >= 80 -> StatusGreenText; else -> MaterialTheme.colorScheme.error })
+            color = when { summary.rate == null -> TextMuted; summary.rate!! >= state.settings.options.minimumAttendance -> StatusGreenText; else -> MaterialTheme.colorScheme.error })
         Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = TextMuted)
     }
-    if (open) summary.days.take(10).forEach { day ->
+    if (open) summary.days.forEach { day ->
         val date = day.occurrence.originalDate.toString()
         Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(day.occurrence.window.start.toLocalDate().longDate() +
