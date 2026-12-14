@@ -53,9 +53,9 @@ fun StatusPill(text: String, color: Color = MaterialTheme.colorScheme.primary, p
  */
 @Composable
 fun ActivityTimelineCard(schedule: ScheduleDto, active: Boolean, last: Boolean = false, displayDay: Int = schedule.dayOfWeek,
-    compact: Boolean = false) {
+    compact: Boolean = false, customColor: androidx.compose.ui.graphics.Color? = null) {
     val category = ActivityCategory.fromKey(schedule.category, schedule.title)
-    val accent = category.accentColor
+    val accent = customColor ?: category.accentColor
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.width(48.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (schedule.continuesOn(displayDay)) "Desde ayer" else schedule.startTime.take(5),
