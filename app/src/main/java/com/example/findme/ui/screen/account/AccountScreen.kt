@@ -1032,6 +1032,16 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
     var day by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
+    LaunchedEffect(state.scheduleRevision) {
+        val date = state.scheduleDate ?: return@LaunchedEffect
+        val offset = java.time.temporal.ChronoUnit.WEEKS.between(
+            today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)),
+            date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)))
+        if (offset in -52L..52L) {
+            weekOffset = offset.toInt()
+            day = date.dayOfWeek.value
+        }
+    }
     var oneOff by remember { mutableStateOf<Pair<String, LocalDate>?>(null) }
     val dates = (0L..6L).map(monday::plusDays)
     val week = remember(state.schedules, monday, zone) {
