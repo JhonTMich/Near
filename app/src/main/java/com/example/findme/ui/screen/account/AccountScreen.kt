@@ -2586,7 +2586,7 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
             val upcoming = com.example.findme.reminders.ActivityReminders.upcoming(state.schedules, now, settings)
             if (upcoming != null) {
                 val time = upcoming.remindAt.format(DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.ROOT))
-                val alarm = settings.reminderFor(ReminderKind.of(upcoming.schedule)).alarm
+                val alarm = upcoming.alarm
                 Text("Próximo aviso: $time · ${upcoming.schedule.title}",
                     style = MaterialTheme.typography.bodyMedium)
                 Text(if (alarm) "Alarma" else "Notificación", color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2598,6 +2598,12 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 settings.reminders, actions::setReminders)
             AccountSettingsSwitch("Avisar si aún no llego", "5 min después del inicio en un lugar guardado.",
                 settings.options.late) { on -> actions.updateOptions { it.copy(late = on) } }
+            AccountSettingsSwitch("Avisar al salir", "Usa el tiempo de traslado sin cambiar la anticipación de tu alarma.",
+                settings.options.departure) { on -> actions.updateOptions { it.copy(departure = on) } }
+            if (settings.options.departure) AccountSettingsSwitch("Silenciar salida si ya llegué",
+                "Usa los lugares guardados de la misma categoría.", settings.options.skipAtDestination) { on ->
+                actions.updateOptions { it.copy(skipAtDestination = on) }
+            }
             if (configured.isNotEmpty()) {
                 Column {
                     configured.forEach { kind ->
