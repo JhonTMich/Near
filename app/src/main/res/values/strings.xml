@@ -4,4 +4,6 @@
     <string name="control_widget_description" translatable="false">Control rápido de estado para administración de ubicación</string>
     <string name="people_widget_description">Qué está haciendo ahora cada persona de tu gente, primero quienes están ocupados.</string>
     <string name="status_widget_description">El estado actual y la próxima actividad, tuyos o de alguien de tu gente.</string>
+    <string name="day_widget_description">Consulta tu próxima actividad, salida y alarma. Omite una alarma con un toque.</string>
+    <string name="day_widget_preview">Mi día · Libre hasta 09:30\n10:00 · Matemática\nSalir a las 09:30\nAlarma 09:00\n\nVer horario       Omitir alarma</string>
 </resources>

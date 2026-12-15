@@ -46,10 +46,12 @@ import java.time.ZonedDateTime
 data class AccountState(
     val settings: AccountSettings = AccountSettings(),
     val lastSync: Instant? = null,
+    val deleting: Map<String, String> = emptyMap(),
     val alarmTestMessage: String? = null,
     val syncIssue: Boolean = false,
     val peopleRevision: Int = 0,
     val scheduleRevision: Int = 0,
+    val scheduleDate: java.time.LocalDate? = null,
     val initializing: Boolean = true,
     val signedIn: Boolean = false,
     val busy: Boolean = false,
@@ -419,7 +421,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val current = _state.value
             if (remoteSignals != null && remotePreferences != null && remoteProfiles != null && remoteConnections != null) {
                 val newSignals = messageNotifications.update(id, signals, current.settings.messages)
-                current.controls.notifiable(newSignals).forEach { signal ->
+                current.controls.notifiable(newSignals).filterNot { current.settings.options.silenced(it.senderId) }.forEach { signal ->
                     val sender = profiles.find { it.id == signal.senderId }?.let(current.controls::nameOf) ?: "Tu gente"
                     NotificationHelper.showMessageNotification(getApplication(), signal.id, sender, signal.message,
                         NotificationHelper.Reply(id, signal.senderId, messages.map { it.message }.filter { it.trim().length in 1..240 }.distinct().take(5)))
@@ -554,35 +556,48 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             }
             val previous = knownStatuses.put(person.id, key)
             // A silenced person's changes are still tracked, so unsilencing does not replay them.
-            if (previous != null && previous != key && !controls.isMuted(person.id)) {
+            if (previous != null && previous != key && !controls.isMuted(person.id) && !state.settings.options.silenced(person.id)) {
                 val name = controls.nameOf(person)
                 when {
                     status is UserCurrentStatus.Override && state.settings.statuses ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.statusText(status.customLocation, status.customMessage))
+                            PushAlerts.statusText(status.customLocation, status.customMessage), owner = own)
                     status is UserCurrentStatus.InClass && state.settings.activities ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true)
+                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true, owner = own)
                     previous.startsWith("status:") && state.settings.statuses ->
-                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED)
+                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED, owner = own)
                 }
             }
         }
     }
 
     fun openPeople() { _state.update { it.copy(peopleRevision = it.peopleRevision + 1) } }
-    fun openSchedule() { _state.update { it.copy(scheduleRevision = it.scheduleRevision + 1) } }
+    fun openSchedule(day: java.time.LocalDate? = null) {
+        _state.update { it.copy(scheduleRevision = it.scheduleRevision + 1, scheduleDate = day) }
+    }
     override fun setAlert(alert: AccountAlert, enabled: Boolean) {
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch { preferences.setAlert(id, alert, enabled) }
     }
     override fun setTheme(theme: AppTheme) { viewModelScope.launch { preferences.setTheme(theme) } }
+    override fun updateOptions(edit: (com.example.findme.data.local.PersonalOptions) -> com.example.findme.data.local.PersonalOptions) {
+        val owner = repository.auth.currentUserOrNull()?.id ?: return
+        viewModelScope.launch {
+            preferences.updateOptions(owner, edit)
+            com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
+            com.example.findme.reminders.LateReminder.schedule(getApplication())
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
+        }
+    }
+
     override fun setReminders(enabled: Boolean) {
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch {
             preferences.setReminders(id, enabled)
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
         }
     }
     override fun setKindReminder(kind: ReminderKind, reminder: KindReminder) {
@@ -592,6 +607,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             // An alarm is scheduled as a visible alarm clock, a notification as a plain exact alarm.
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
             if (!preferences.settings(id).first().anyAlarm) com.example.findme.reminders.ReminderAlarm.cancel(getApplication())
         }
     }
@@ -1065,7 +1081,27 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         publishWidgetSnapshot()
     }
 
-    override fun deleteSchedule(id: String) = perform {
+    override fun undoDelete(id: String) {
+        _state.update { it.copy(deleting = it.deleting - id) }
+    }
+
+    override fun deleteSchedule(id: String) {
+        val row = _state.value.schedules.find { it.id == id } ?: return
+        val owner = _state.value.profile?.id ?: return
+        if (id in _state.value.deleting) return
+        _state.update { it.copy(deleting = it.deleting + (id to row.title)) }
+        viewModelScope.launch {
+            delay(6_000)
+            while (_state.value.busy && id in _state.value.deleting) delay(150)
+            if (id !in _state.value.deleting || _state.value.profile?.id != owner) return@launch
+            undoDelete(id)
+            if (_state.value.schedules.find { it.id == id } == row) commitDeletion(id, owner)
+            else _state.update { it.copy(notice = "La actividad cambió. Revisa el horario antes de eliminarla.") }
+        }
+    }
+
+    private fun commitDeletion(id: String, owner: String) = perform {
+        if (repository.userId() != owner) return@perform
         val ownerId = repository.userId()
         scheduleSync.beginWrite()
         try {

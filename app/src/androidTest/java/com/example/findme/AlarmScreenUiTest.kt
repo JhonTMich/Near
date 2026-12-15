@@ -37,6 +37,26 @@ class AlarmScreenUiTest {
         assertEquals(1 to 1, stopped to snoozed)
     }
 
+    @Test fun dismissSignalStopsOnlyTheMatchingRing() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation
+            .grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        compose.setContent { NearTheme { androidx.compose.material3.Text("Prueba") } }
+        val notifications = requireNotNull(app.getSystemService(android.app.NotificationManager::class.java))
+        fun notice() = notifications.activeNotifications.firstOrNull { it.id == ReminderAlarm.NOTIFICATION_ID }?.notification
+        try {
+            org.junit.Assert.assertTrue(ReminderAlarm.ring(app, ringing))
+            compose.waitUntil(10_000) { notice()?.deleteIntent != null }
+            val dismiss = requireNotNull(notice()?.deleteIntent)
+            assertEquals(ringing.token, ReminderAlarm.ringing.value?.token)
+            dismiss.send()
+            compose.waitUntil(5_000) { ReminderAlarm.ringing.value == null && notice() == null }
+        } finally {
+            ReminderAlarm.cancel(app)
+        }
+    }
+
     @Test fun lightTheme() {
         compose.mainClock.autoAdvance = false
         compose.setContent { NearTheme(AppTheme.Light) { AlarmScreen(ringing, {}, {}) } }

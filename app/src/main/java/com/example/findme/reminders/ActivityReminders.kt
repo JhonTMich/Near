@@ -3,13 +3,15 @@ package com.example.findme.reminders
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import androidx.core.content.edit
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.work.WorkManager
 import com.example.findme.data.local.AccountSettings
 import com.example.findme.data.local.AccountSettingsRepository
-import com.example.findme.data.local.ReminderKind
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.example.findme.data.model.ScheduleDto
 import com.example.findme.domain.model.formatScheduleTime
 import com.example.findme.domain.model.nextOccurrence
@@ -29,13 +31,15 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * "Prácticas empieza en 10 min": one alarm for the next of your own activities. When it fires it shows
- * the reminder (as a notification, or ringing as an alarm if the person chose it) and schedules the
- * following one. Your schedule and the switch are read from the widget
- * cache and the account settings, so it works with Near closed and without network.
+ * Independently arms the next ring, notification and preview. Each wake-up checks all pending
+ * occurrences against the current local schedule, even when the device is offline.
  */
 object ActivityReminders {
-    data class Next(val schedule: ScheduleDto, val start: ZonedDateTime, val remindAt: ZonedDateTime) {
+    data class Next(val schedule: ScheduleDto, val start: ZonedDateTime, val remindAt: ZonedDateTime,
+                    val alarm: Boolean = false, val departure: Boolean = false,
+                    val lead: Int = 0, val snoozed: Boolean = false) {
+        val key get() = "${schedule.userId}:${schedule.id}:${start.toInstant().toEpochMilli()}:$lead:$alarm:$departure"
+        val deliveryId get() = "$key:${remindAt.toInstant().toEpochMilli()}"
         val minutes: Int get() = java.time.Duration.between(remindAt, start).toMinutes().toInt()
     }
 
@@ -60,7 +64,7 @@ object ActivityReminders {
 
     /** Each activity's lead time from the reminder chosen for its kind. */
     fun minutesFor(settings: AccountSettings): (ScheduleDto) -> Int = { schedule ->
-        schedule.travelMinutes.takeIf { it > 0 } ?: settings.reminderFor(ReminderKind.of(schedule)).minutes
+        settings.rules(schedule).maxOfOrNull { it.minutes } ?: 0
     }
 
     fun text(next: Next, minutes: Int): Pair<String, String> {
@@ -70,7 +74,11 @@ object ActivityReminders {
             else -> "${minutes / 60} h ${minutes % 60} min"
         }
         val label = next.schedule.title.trim()
-        val title = if (next.schedule.travelMinutes > 0) "Hora de salir · $label" else "$label empieza en $lead"
+        val title = when {
+            next.departure -> "Hora de salir · $label"
+            minutes <= 0 -> "$label empieza ahora"
+            else -> "$label empieza en $lead"
+        }
         val body = listOf("A las ${formatScheduleTime(next.schedule.startTime)}", next.schedule.location.trim())
             .filter { it.isNotEmpty() }.joinToString(" · ")
         return title to body
@@ -79,7 +87,7 @@ object ActivityReminders {
     private const val TEST_OWNER = "near.alarm.testOwner"
 
     internal fun upcoming(schedules: List<ScheduleDto>, now: ZonedDateTime, settings: AccountSettings): Next? =
-        if (settings.reminders) next(schedules, now.zone, now, minutesFor(settings)) else null
+        ReminderPlan.future(schedules, now, settings).firstOrNull()
 
     private fun testIntent(context: Context, owner: String? = null) = PendingIntent.getBroadcast(context, 7104,
         Intent(context, ReminderReceiver::class.java).setAction(TEST_OWNER).putExtra(TEST_OWNER, owner),
@@ -95,30 +103,72 @@ object ActivityReminders {
         context.getSystemService(AlarmManager::class.java)?.cancel(testIntent(context))
     }
 
-    private fun intent(context: Context) = PendingIntent.getBroadcast(context, 7101,
+    private fun intent(context: Context, clock: Boolean) = PendingIntent.getBroadcast(context, if (clock) 7110 else 7101,
         Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun cancel(context: Context) {
-        (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(intent(context))
+        AlarmPreview.cancel(context)
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        for (clock in listOf(true, false)) alarms?.cancel(intent(context, clock))
+        ledger(context).edit { clear() }
     }
 
     /** True when Android lets reminders arrive at the exact minute (Android 12+ asks the person). */
     fun exactAllowed(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
         (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.canScheduleExactAlarms() == true
 
-    /** Recomputes the single pending alarm from the current schedule and settings. */
-    suspend fun reschedule(context: Context) {
-        cancel(context)
-        val data = WidgetStore.data(context) ?: return
-        val settings = AccountSettingsRepository(context).settings(data.owner).first()
-        if (!settings.reminders) { ReminderAlarm.cancel(context); return }
+    private val mutex = Mutex()
+    private fun ledger(context: Context) = context.getSharedPreferences("armed_reminders", Context.MODE_PRIVATE)
+
+    /** Keep the next audible alarm independent from silent reminders. Reconcile late callbacks
+     * only against previously armed occurrences, never against a new rule just saved by the user. */
+    suspend fun reschedule(context: Context) = mutex.withLock {
+        val data = WidgetStore.data(context) ?: return@withLock cancel(context)
+        val repository = AccountSettingsRepository(context)
+        val settings = repository.settings(data.owner).first()
+        if (!settings.reminders) {
+            cancel(context)
+            ReminderAlarm.cancel(context)
+            return@withLock
+        }
         val zone = data.profiles.find { it.id == data.owner }?.timezone
             ?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+        val now = ZonedDateTime.now(zone)
         val own = data.schedules.filter { it.userId == data.owner }
-        val next = upcoming(own, ZonedDateTime.now(zone), settings) ?: return
-        val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        scheduleAlarm(context, alarms, next.remindAt.toInstant().toEpochMilli(), intent(context),
-            clock = settings.reminderFor(ReminderKind.of(next.schedule)).alarm)
+        val items = ReminderPlan.items(own, now, settings)
+        val options = settings.options
+        val available = items.filterNot { it.key in options.skipped }
+        val store = ledger(context)
+        val due = ReminderPlan.due(available, store.getStringSet("pending", emptySet()).orEmpty(), now)
+        val future = available.filter { it.remindAt > now }
+        val alarms = checkNotNull(context.getSystemService(AlarmManager::class.java))
+        for (clock in listOf(true, false)) {
+            val at = future.firstOrNull { it.alarm == clock }?.remindAt
+            val operation = intent(context, clock)
+            if (at == null) alarms.cancel(operation)
+            else scheduleAlarm(context, alarms, at.toInstant().toEpochMilli(), operation, clock)
+        }
+        store.edit { putStringSet("pending", future.map { it.deliveryId }.toSet()) }
+        AlarmPreview.sync(context, future, now, options.preview, options.privateAlarms)
+        val valid = items.mapTo(mutableSetOf()) { it.key }
+        if (options.snoozes.keys.any { it !in valid } || options.skipped.values.any { it < now.toInstant().toEpochMilli() }) {
+            repository.updateOptions(data.owner) { current ->
+                current.copy(skipped = current.skipped.filterValues { it >= now.toInstant().toEpochMilli() },
+                    snoozes = current.snoozes.filter { (id, at) -> id in valid || options.snoozes[id] != at })
+            }
+        }
+        ReminderAlarm.ringing.value?.let { active ->
+            if (active.startsAt > 0 && active.id !in valid) ReminderAlarm.stop(context)
+        }
+        for (item in due) {
+            if (item.departure && options.skipAtDestination && AutoPlaces.hasBackground(context)) {
+                val inside = AutoPlaces.inside(context, data.owner)
+                if (AutoPlaces.placesFor(item.schedule, AutoPlaces.places(context, data.owner)).any { it.id in inside }) continue
+            }
+            val remaining = (java.time.Duration.between(now, item.start).seconds + 59) / 60
+            val (title, body) = text(item, remaining.toInt())
+            deliver(context, settings, item.key, title, body, item.start.toInstant().toEpochMilli(), item.alarm)
+        }
     }
 
     /**
@@ -140,29 +190,11 @@ object ActivityReminders {
         return false
     }
 
-    /** Fired by the alarm: shows the reminder that is due now, if it still is, then schedules the next. */
-    suspend fun fire(context: Context) {
-        val data = WidgetStore.data(context)
-        if (data != null) {
-            val settings = AccountSettingsRepository(context).settings(data.owner).first()
-            val zone = data.profiles.find { it.id == data.owner }?.timezone
-                ?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
-            // Inexact alarms may run a little late: accept a reminder that became due in the last 15 minutes.
-            val due = next(data.schedules.filter { it.userId == data.owner }, zone,
-                ZonedDateTime.now(zone).minusMinutes(15), minutesFor(settings))
-            if (settings.reminders && due != null && !due.remindAt.toInstant().isAfter(Instant.now().plusSeconds(60))
-                && due.start.toInstant().isAfter(Instant.now())) {
-                val (title, body) = text(due, due.minutes)
-                deliver(context, settings, due.schedule.id, title, body, due.start.toInstant().toEpochMilli(),
-                    settings.reminderFor(ReminderKind.of(due.schedule)).alarm)
-            }
-        }
-        reschedule(context)
-    }
-
     internal suspend fun onAlarm(context: Context, intent: Intent) {
         if (intent.action != TEST_OWNER) {
-            fire(context)
+            if (intent.action == AlarmPreview.SKIP) AlarmPreview.skip(context, intent)
+            reschedule(context)
+            NearWidgets.updateAll(context)
             return
         }
         val owner = intent.getStringExtra(TEST_OWNER) ?: return
@@ -175,7 +207,10 @@ object ActivityReminders {
                         body: String, startsAt: Long, alarm: Boolean) {
         val ringing = ReminderAlarm.Ringing.of(id, title, body, startsAt, settings)
         if (!alarm || !ReminderAlarm.ring(context, ringing)) {
-            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, "reminder:$id".hashCode(), title, body)
+            NotificationHelper.show(context, NotificationHelper.Channel.Reminders, "reminder:$id".hashCode(), title, body,
+                owner = id.substringBefore(':', "").ifBlank { null }, hide = settings.options.privateAlarms)
+        } else if (startsAt > 0) {
+            com.example.findme.util.NoticeHistory.record(context, id.substringBefore(':'), "reminder:$id".hashCode(), title, body)
         }
     }
 }

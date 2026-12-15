@@ -43,7 +43,14 @@ object AttendanceTracker {
         val since = settings.attendanceSince
         Attendance.dueNow(own, places, AutoPlaces.inside(context, owner), now)
             .filter { since == null || it.date >= since }
-            .forEach { AttendanceUploadWorker.enqueue(context, it) }
+            .forEach { key ->
+                val id = "${key.scheduleId}:${key.date}"
+                if (id !in settings.options.firstSeen) AccountSettingsRepository(context).updateOptions(owner) {
+                    val recent = it.firstSeen.filterValues { at -> at >= now.minusDays(8).toInstant().toEpochMilli() }
+                    it.copy(firstSeen = recent + (id to (recent[id] ?: now.toInstant().toEpochMilli())))
+                }
+                AttendanceUploadWorker.enqueue(context, key)
+            }
         AttendanceCheckWorker.schedule(context, Attendance.nextCheck(own, places, now), fromWorker)
     }
 

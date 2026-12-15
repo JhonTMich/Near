@@ -14,6 +14,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.findme.BuildConfig
+import com.example.findme.attendance.Attendance
+import com.example.findme.reminders.ReminderAlarm
+import com.example.findme.reminders.ReminderPlan
+import com.example.findme.reminders.skip
 import com.example.findme.data.local.AccountAlert
 import com.example.findme.data.local.AppTheme
 import com.example.findme.data.local.KIND_REMINDER_CHOICES
@@ -88,6 +92,8 @@ import com.example.findme.domain.model.formatScheduleTime
 import com.example.findme.domain.model.validateSchedule
 import com.example.findme.domain.model.shiftScheduleEnd
 import com.example.findme.domain.model.occurrencesOn
+import com.example.findme.domain.model.withTravelOn
+import com.example.findme.domain.model.insufficientTravel
 import com.example.findme.data.model.ScheduleException
 import com.example.findme.data.model.SharedSchedules
 import com.example.findme.domain.model.commonFreeTime
@@ -183,6 +189,21 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                             else Icon(Icons.Default.Refresh, "Actualizar", Modifier.size(20.dp))
                         }
                     }
+                }
+            }
+            state.deleting.forEach { (id, title) ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Se eliminará $title", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { actions.undoDelete(id) }) { Text("Deshacer") }
+                }
+            }
+            val activeAlarm by ReminderAlarm.ringing.collectAsStateWithLifecycle()
+            activeAlarm?.let { alarm ->
+                val context = LocalContext.current
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Button(onClick = { ReminderAlarm.stop(context) }) { Text("Detener alarma") }
                 }
             }
             if (state.signedIn) HorizontalDivider(color = CardBorder)
@@ -560,7 +581,8 @@ internal fun contactStatus(person: AccountProfile, state: AccountState,
 
 private fun connectedPeople(state: AccountState): List<AccountProfile> =
     state.profiles.filter { state.controls.forPerson(it.id) != null }
-        .sortedBy { state.controls.nameOf(it).lowercase() }
+        .sortedWith(compareBy<AccountProfile> { it.id !in state.settings.options.favorites }
+            .thenBy { state.controls.nameOf(it).lowercase() })
 
 @Composable
 private fun TodayHeading(state: AccountState, now: ZonedDateTime, onOpenPerson: (AccountProfile) -> Unit) {
@@ -594,17 +616,50 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     val profile = state.profile
     val now = profileClock(profile?.zone() ?: ZoneId.systemDefault())
     val status = profile?.let { StatusRepository.calculateStatus(it.displayName, state.schedules, state.statuses, now.dayOfWeek.value, now) }
+    var editToday by remember { mutableStateOf<ScheduleDto?>(null) }
+    editToday?.let { original ->
+        ScheduleEditor(original, original.dayOfWeek, now.toLocalDate(), now.toLocalDate(), state, actions) { editToday = null }
+    }
     val today = state.schedules.occurrencesOn(now.toLocalDate(), now.zone)
     val next = today.firstOrNull { it.window.start.isAfter(now) }
+    val withTravel = state.schedules.withTravelOn(now.toLocalDate(), now.zone)
+    val tomorrow = now.toLocalDate().plusDays(1)
+    val morning = state.schedules.occurrencesOn(tomorrow, now.zone).firstOrNull { it.date == tomorrow }
+    val leaving = withTravel.firstOrNull { it.schedule.travelMinutes > 0 && it.window.start > now }
+    val trip = leaving?.takeIf { it.leaveAt <= now }
     // Only your own scheduled activity can be ended; a shared status is changed with its own buttons.
     val inProgress = (status as? UserCurrentStatus.InClass)?.let { current ->
         today.firstOrNull { it.schedule.id == current.currentSchedule.id && !now.isBefore(it.window.start) && now.isBefore(it.window.end) }
     }?.takeIf { com.example.findme.domain.model.EndEarly.change(it, now) != null }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
+    var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
     TodayHeading(state, now, onOpenPerson)
+    val upcoming = remember(state.schedules, state.settings, now) {
+        ReminderPlan.future(state.schedules, now, state.settings, includeSkipped = true).filter { it.alarm }
+    }
+    val skipped = state.settings.options.skipped
+    val first = upcoming.firstOrNull { it.key !in skipped }
+    if (first != null || upcoming.isNotEmpty()) Panel {
+        first?.let { item ->
+            val whenText = item.remindAt.format(DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
+            val left = java.time.Duration.between(now, item.remindAt).seconds
+            Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
+            Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}")
+            FlowRow {
+                TextButton(onClick = { actions.updateOptions { it.skip(item, true) } }) { Text("Omitir una vez") }
+                TextButton(onClick = { reminderTarget = item.schedule }) { Text("Editar avisos") }
+            }
+        }
+        upcoming.filter { it.key in skipped }.forEach { item ->
+            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
+                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+            }
+        }
+    }
     status?.let { current ->
         val title = when (current) {
-            is UserCurrentStatus.FreeTime -> "Estoy libre"
+            is UserCurrentStatus.FreeTime -> if (trip != null) "Hora de salir" else "Estoy libre"
             is UserCurrentStatus.InClass -> current.headline
             is UserCurrentStatus.Override -> current.customLocation
             is UserCurrentStatus.Error -> "Estado no disponible"
@@ -625,7 +680,8 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         }
         val remaining = span?.let { java.time.Duration.between(now, it.second).toMinutes().coerceAtLeast(0) }
         val detail = when (current) {
-            is UserCurrentStatus.FreeTime -> next?.let { "Hasta las ${it.window.start.format(hourFormat)}" }
+            is UserCurrentStatus.FreeTime -> trip?.let { "${it.schedule.title} empieza a las ${it.window.start.format(hourFormat)}" }
+                ?: withTravel.firstOrNull { it.leaveAt > now }?.let { "Hasta las ${it.leaveAt.format(hourFormat)}" }
                 ?: "Sin más actividades hoy"
             is UserCurrentStatus.InClass -> listOf(current.currentSchedule.location,
                 "Termina en ${formatDurationMinutes(current.remainingMinutes)}").filter { it.isNotBlank() }.joinToString(" · ")
@@ -682,6 +738,16 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             }
         }
     }
+    if (next == null && morning != null) Panel {
+        Text("Mañana · ${morning.window.start.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
+        Text(morning.schedule.title)
+    }
+    (leaving ?: morning?.takeIf { next == null && it.schedule.travelMinutes > 0 })?.let { item ->
+        val left = java.time.Duration.between(now, item.leaveAt).seconds
+        val whenText = if (left > 0) "Faltan ${compactDuration((left + 59) / 60)} para salir" else "Hora de salir"
+        Text("$whenText · ${item.leaveAt.format(hourFormat)} · ${item.schedule.title}", style = MaterialTheme.typography.bodyMedium)
+        if (item.insufficientTravel(withTravel)) FormProblem("El traslado coincide con otra actividad.")
+    }
     if (state.settings.quickStatuses.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -694,7 +760,7 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     val pause = state.pauses.covering(profile?.id, now.toLocalDate())
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Mi día", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        if (pause == null && today.isNotEmpty()) freeWindow(today.map { it.window.start to it.window.end }, now)?.let { label ->
+        if (pause == null && withTravel.isNotEmpty()) freeWindow(withTravel.map { it.leaveAt to it.window.end }, now)?.let { label ->
             StateChip(label, FreeInk, FreeSurface, dot = false)
         }
     }
@@ -717,10 +783,14 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             today.forEachIndexed { index, occurrence ->
                 if (index == nowIndex) NowMarker(now)
-                ActivityTimelineCard(occurrence.schedule,
+                Box(Modifier.clickable(enabled = !state.busy, onClickLabel = "Editar actividad") {
+                    editToday = state.schedules.find { it.id == occurrence.schedule.id }
+                }) {
+                    ActivityTimelineCard(occurrence.schedule, customColor = activityColors[state.settings.options.colors[occurrence.schedule.id]],
                     active = status is UserCurrentStatus.InClass && !now.isBefore(occurrence.window.start) &&
                         now.isBefore(occurrence.window.end) && status.currentSchedule.id == occurrence.schedule.id,
                     last = index == today.lastIndex, displayDay = now.dayOfWeek.value, compact = true)
+                }
             }
             if (nowIndex == today.size && now.toLocalDate() == today.last().window.end.toLocalDate()) NowMarker(now)
         }
@@ -922,17 +992,56 @@ private fun ProtectedTimeButton(state: AccountState, actions: AccountActions) {
     }
 }
 
+private val activityColors = mapOf(
+    "Coral" to Color(0xFFDF665E), "Naranja" to Color(0xFFE69034), "Verde" to Color(0xFF239873),
+    "Azul" to Color(0xFF438CED), "Violeta" to Color(0xFF9966DA), "Rosa" to Color(0xFFD859A0)
+)
+
 @Composable
 private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
-    var showEditor by rememberSaveable { mutableStateOf(false) }
-    var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
     val today = LocalDate.now(zone)
+    var duplicate by remember { mutableStateOf<com.example.findme.data.local.ScheduleDraft?>(null) }
+    duplicate?.let { draft ->
+        ScheduleEditor(null, draft.activities.first().dayOfWeek, draft.activities.first().oneOffDate?.let(LocalDate::parse) ?: today,
+            today, state, actions, draft) { duplicate = null }
+    }
+    var colorTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    colorTarget?.let { row ->
+        Sheet({ colorTarget = null }, "Color en este teléfono", row.title) {
+            (listOf("Automático") + activityColors.keys).forEach { name ->
+                TextButton(onClick = {
+                    actions.updateOptions { options ->
+                        options.copy(colors = if (name in activityColors) options.colors + (row.id to name) else options.colors - row.id)
+                    }
+                    colorTarget = null
+                }) {
+                    Icon(Icons.Default.Circle, null, tint = activityColors[name] ?: ActivityCategory.fromKey(row.category).accentColor)
+                    Spacer(Modifier.width(10.dp))
+                    Text(name)
+                }
+            }
+        }
+    }
+    var openDraftId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reminderTarget by remember { mutableStateOf<ScheduleDto?>(null) }
+    reminderTarget?.let { row -> ActivityAlerts(row, state, actions) { reminderTarget = null } }
+    var pendingDelete by remember { mutableStateOf<ScheduleDto?>(null) }
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset.toLong())
     var day by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
+    LaunchedEffect(state.scheduleRevision) {
+        val date = state.scheduleDate ?: return@LaunchedEffect
+        val offset = java.time.temporal.ChronoUnit.WEEKS.between(
+            today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)),
+            date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)))
+        if (offset in -52L..52L) {
+            weekOffset = offset.toInt()
+            day = date.dayOfWeek.value
+        }
+    }
     var oneOff by remember { mutableStateOf<Pair<String, LocalDate>?>(null) }
     val dates = (0L..6L).map(monday::plusDays)
     val week = remember(state.schedules, monday, zone) {
@@ -987,21 +1096,23 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     if (occurrences.isEmpty() && exceptions.isEmpty() && pause == null) {
         EmptyPanel(Icons.Default.EventAvailable, "Espacio para tus planes", "Añade una clase, tu trabajo o una actividad personal.")
     }
+    val travels = state.schedules.withTravelOn(date, zone)
     val dayStart = date.atStartOfDay(zone)
     val dayEnd = date.plusDays(1).atStartOfDay(zone)
     var occupiedUntil: ZonedDateTime? = null
     occurrences.forEach { occurrence ->
         val start = maxOf(dayStart, occurrence.window.start)
         val end = minOf(dayEnd, occurrence.window.end)
-        occupiedUntil?.takeIf { it.isBefore(start) }?.let { gapStart ->
+        val freeUntil = maxOf(dayStart, occurrence.leaveAt)
+        occupiedUntil?.takeIf { it.isBefore(freeUntil) }?.let { gapStart ->
             ScheduleTimeRow(gapStart.format(hourFormat)) {
                 Surface(color = FreeSurface, contentColor = FreeInk, shape = RoundedCornerShape(16.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(7.dp).background(FreeInk, CircleShape))
-                        Text("Tiempo libre · hasta ${start.format(hourFormat)}", Modifier.weight(1f),
+                        Text("Tiempo libre · hasta ${freeUntil.format(hourFormat)}", Modifier.weight(1f),
                             style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Text(compactDuration(java.time.Duration.between(gapStart, start).toMinutes()), style = MonoLabel)
+                        Text(compactDuration(java.time.Duration.between(gapStart, freeUntil).toMinutes()), style = MonoLabel)
                     }
                 }
             }
@@ -1014,10 +1125,12 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         ScheduleTimeRow(if (occurrence.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)) {
             NearCard(padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 4.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(category.icon, null, Modifier.size(18.dp), tint = category.accentColor)
+                        Icon(category.icon, null, Modifier.size(18.dp), tint = activityColors[state.settings.options.colors[schedule.id]] ?: category.accentColor)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             if (schedule.travelMinutes > 0) {
+                                if (occurrence.insufficientTravel(travels)) Text("Tiempo de traslado insuficiente",
+                                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                                 Text("Salir a las " + occurrence.window.start.minusMinutes(schedule.travelMinutes.toLong()).format(hourFormat),
                                     style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
@@ -1039,6 +1152,21 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                                 Icon(Icons.Default.MoreVert, "Opciones de ${schedule.title}")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Duplicar actividad") }, onClick = {
+                                    menuOpen = false
+                                    val copy = schedule.copy(id = "", userId = null, sourceId = null, sourceOwnerId = null,
+                                        occurrenceExceptions = emptyMap(), followedCustomized = false,
+                                        oneOffDate = schedule.oneOffDate?.let { maxOf(today, date.plusDays(1)).toString() })
+                                    duplicate = com.example.findme.data.local.ScheduleDraft(UUID.randomUUID().toString(), null, listOf(copy))
+                                })
+                                DropdownMenuItem(text = { Text("Cambiar color") }, onClick = {
+                                    menuOpen = false
+                                    colorTarget = recurring
+                                })
+                                DropdownMenuItem(text = { Text("Avisos de esta actividad") }, onClick = {
+                                    menuOpen = false
+                                    reminderTarget = recurring
+                                })
                                 if (!recurring.isOneOff) DropdownMenuItem(text = { Text("Solo esta fecha") }, onClick = {
                                     menuOpen = false
                                     oneOff = recurring.id to occurrence.originalDate
@@ -1464,8 +1592,9 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
-    var showProblem by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) { showProblem = false }
+    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) {
+        mutableStateOf(false)
+    }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
         if (submitted && !state.busy && state.savedScheduleDraftId == draftId) dismiss()
     }
@@ -1521,6 +1650,19 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
                 { travelMinutes = it }) { if (it == 0) "Sin traslado" else "$it min" }
             if (travelMinutes > 0) Text("Near reserva ese tiempo y, si activaste los recordatorios de actividades, te avisa al salir.",
                 style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+        if (problem == null && owner != null) {
+            val clashes = remember(activities, state.schedules, today) {
+                val rows = state.schedules.filterNot { it.id == editingId } + activities
+                val startDay = if (once) onceDate else today
+                (0L..(if (once) 1L else 14L)).any { offset ->
+                    val onDay = rows.withTravelOn(startDay.plusDays(offset), owner.zone())
+                    onDay.any { item -> item.insufficientTravel(onDay.filter { other ->
+                        activities.any { it.id == item.schedule.id || it.id == other.schedule.id }
+                    }) }
+                }
+            }
+            if (clashes) FormProblem("El traslado coincide con otra actividad. Puedes guardar de todos modos.")
         }
         val feedback = problem?.takeIf { showProblem } ?: state.error?.takeIf { submitted }
         feedback?.let { FormProblem(it) }
@@ -1779,11 +1921,17 @@ private fun People(state: AccountState, actions: AccountActions) {
                                 StateChip(label, ink, background, Modifier.widthIn(max = 180.dp),
                                     dot = status is UserCurrentStatus.FreeTime || status is UserCurrentStatus.InClass)
                             }
+                            if (status is UserCurrentStatus.InClass) {
+                                Text("Termina en ${formatDurationMinutes(status.remainingMinutes)}",
+                                    color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
                             if (state.incomingVisibility[person.id]?.sharesSchedule == true && state.peopleSchedulesFresh) {
                                 DayStrip(schedules, person.zone())
                             }
                         }
-                        if (controls.isMuted(person.id)) Icon(Icons.Default.NotificationsOff, "Avisos silenciados",
+                        if (person.id in state.settings.options.favorites) Icon(Icons.Default.Star, "Favorito",
+                            Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        if (controls.isMuted(person.id) || (state.settings.options.mutedUntil[person.id] ?: 0L) > System.currentTimeMillis()) Icon(Icons.Default.NotificationsOff, "Avisos silenciados",
                             Modifier.size(18.dp), tint = TextMuted)
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TextSecondary)
                     }
@@ -2483,6 +2631,33 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         HorizontalDivider(color = CardBorder)
         AccountSettingsSwitch("Mensajes recibidos", "", state.settings.messages) { actions.setAlert(AccountAlert.Messages, it) }
         HorizontalDivider(color = CardBorder)
+        var history by remember { mutableStateOf(false) }
+        SettingsRow(Icons.Default.History, "Avisos recientes") { history = true }
+        if (history) Sheet({ history = false }, "Avisos recientes", "Últimas 24 horas en este teléfono") {
+            val entries = com.example.findme.util.NoticeHistory.recent(context, state.profile?.id.orEmpty())
+            if (entries.isEmpty()) Text("Aún no hay avisos.")
+            entries.forEach { entry ->
+                val time = Instant.ofEpochMilli(entry.at).atZone(ZoneId.systemDefault()).format(hourFormat)
+                Text("$time · ${entry.title}", style = MaterialTheme.typography.titleSmall)
+                Text(entry.body, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                HorizontalDivider()
+            }
+            if (entries.isNotEmpty()) TextButton(onClick = {
+                com.example.findme.util.NoticeHistory.clear(context)
+                history = false
+            }) { Text("Borrar historial") }
+        }
+        AccountSettingsSwitch("Modo descanso", "Silencia los avisos de personas. Tus alarmas siguen activas.",
+            state.settings.options.quiet) { on -> actions.updateOptions { it.copy(quiet = on) } }
+        if (state.settings.options.quiet) {
+            TimeField(state.settings.options.quietFrom, { value ->
+                actions.updateOptions { it.copy(quietFrom = value) }
+            }, "Inicio del descanso")
+            TimeField(state.settings.options.quietUntil, { value ->
+                actions.updateOptions { it.copy(quietUntil = value) }
+            }, "Fin del descanso")
+            if (state.settings.options.quietFrom == state.settings.options.quietUntil) Text("Descanso durante todo el día")
+        }
         SettingsRow(Icons.Default.Alarm, "Alarmas y recordatorios") {
             accountSheet = AccountSheet.Reminders
         }
@@ -2576,7 +2751,7 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
             val upcoming = com.example.findme.reminders.ActivityReminders.upcoming(state.schedules, now, settings)
             if (upcoming != null) {
                 val time = upcoming.remindAt.format(DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.ROOT))
-                val alarm = settings.reminderFor(ReminderKind.of(upcoming.schedule)).alarm
+                val alarm = upcoming.alarm
                 Text("Próximo aviso: $time · ${upcoming.schedule.title}",
                     style = MaterialTheme.typography.bodyMedium)
                 Text(if (alarm) "Alarma" else "Notificación", color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2584,9 +2759,16 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 Text("No hay actividades próximas con avisos configurados.", color = TextMuted,
                     style = MaterialTheme.typography.bodySmall)
             }
-            AccountSettingsSwitch("Activar avisos",
-                "También avisa si aún no llegas ${com.example.findme.reminders.LateReminder.AFTER_MINUTES} min después de que empiece una actividad presencial.",
+            AccountSettingsSwitch("Activar avisos", "Conserva tus ajustes cuando lo desactives.",
                 settings.reminders, actions::setReminders)
+            AccountSettingsSwitch("Avisar si aún no llego", "5 min después del inicio en un lugar guardado.",
+                settings.options.late) { on -> actions.updateOptions { it.copy(late = on) } }
+            AccountSettingsSwitch("Avisar al salir", "Usa el tiempo de traslado sin cambiar la anticipación de tu alarma.",
+                settings.options.departure) { on -> actions.updateOptions { it.copy(departure = on) } }
+            if (settings.options.departure) AccountSettingsSwitch("Silenciar salida si ya llegué",
+                "Usa los lugares guardados de la misma categoría.", settings.options.skipAtDestination) { on ->
+                actions.updateOptions { it.copy(skipAtDestination = on) }
+            }
             if (configured.isNotEmpty()) {
                 Column {
                     configured.forEach { kind ->
@@ -2625,10 +2807,63 @@ private fun ActivityRemindersSheet(state: AccountState, actions: AccountActions,
                 }
             }
             if (settings.anyAlarm) {
+                ScheduleChoice("Aviso silencioso antes de la alarma", listOf(0, 5, 10, 15, 30), settings.options.preview,
+                    { minutes -> actions.updateOptions { it.copy(preview = minutes) } }) {
+                    if (it == 0) "Desactivado" else "$it min antes"
+                }
+                AccountSettingsSwitch("Ocultar detalles al bloquear", "Oculta el nombre y el lugar de la alarma.",
+                    settings.options.privateAlarms) { on -> actions.updateOptions { it.copy(privateAlarms = on) } }
+                val today = now.toLocalDate().toString()
+                AccountSettingsSwitch("Pausar alarmas hoy", "Se reanudan mañana. Tu horario seguirá igual.",
+                    settings.options.pausedDay == today) { on -> actions.updateOptions { it.copy(pausedDay = if (on) today else null) } }
+                ReminderPlan.future(state.schedules, now, settings, true).filter { it.key in settings.options.skipped }.forEach { item ->
+                    TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
+                        Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+                    }
+                }
+            }
+            if (settings.anyAlarm) {
                 HorizontalDivider(color = CardBorder)
                 ReminderAlarmSettings(state, actions, fullScreen)
             }
         }
+    }
+}
+
+@Composable
+private fun ActivityAlerts(row: ScheduleDto, state: AccountState, actions: AccountActions, close: () -> Unit) {
+    val settings = state.settings
+    val saved = settings.options.activityRules[row.id]
+    var list by remember(row.id) { mutableStateOf(settings.rules(row)) }
+    var minutes by rememberSaveable { mutableIntStateOf(10) }
+    var alarm by rememberSaveable { mutableStateOf(true) }
+    fun save(rules: List<KindReminder>?) {
+        actions.updateOptions { options ->
+            options.copy(activityRules = if (rules == null) options.activityRules - row.id
+                else options.activityRules + (row.id to rules))
+        }
+        close()
+    }
+    Sheet(close, "Avisos de esta actividad", row.title) {
+        Text(if (saved == null) "Heredados del tipo de actividad" else "Personalizados en este teléfono")
+        if (!settings.reminders) TextButton(onClick = { actions.setReminders(true) }) { Text("Activar avisos en Near") }
+        list.sortedByDescending { it.minutes }.forEach { rule ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val type = if (rule.alarm) "Alarma" else "Notificación"
+                Text("$type · ${reminderLeadTime(rule.minutes)}", Modifier.weight(1f))
+                IconButton(onClick = { list = list - rule }) { Icon(Icons.Default.Close, "Quitar aviso de ${rule.minutes} min") }
+            }
+        }
+        if (list.isEmpty()) Text("Sin avisos de preparación")
+        HorizontalDivider()
+        DurationChoices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, lead = true) { minutes = it }
+        Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
+        OutlinedButton(onClick = { list = list.filterNot { it.minutes == minutes } + KindReminder(minutes, alarm) }) {
+            Text(if (list.any { it.minutes == minutes }) "Reemplazar aviso de ${durationText(minutes)}" else "Añadir aviso")
+        }
+        Button(onClick = { save(list) }, modifier = Modifier.fillMaxWidth()) { Text("Guardar avisos") }
+        TextButton(onClick = { save(null) }) { Text("Usar ajustes del tipo de actividad") }
+        TextButton(onClick = { save(emptyList()) }) { Text("Sin avisos para esta actividad") }
     }
 }
 
@@ -2666,7 +2901,7 @@ private fun ReminderEditor(
             }
         }
         Text("Anticipación", style = MaterialTheme.typography.titleSmall)
-        Choices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, { minutes = it }, ::reminderLeadTime)
+        DurationChoices(KIND_REMINDER_CHOICES.filter { it > 0 }, minutes, lead = true) { minutes = it }
         Text("Forma de aviso", style = MaterialTheme.typography.titleSmall)
         Choices(listOf(true, false), alarm, { alarm = it }) { if (it) "Alarma" else "Notificación" }
         if (duplicate) {
@@ -2688,7 +2923,39 @@ private fun ReminderEditor(
     }
 }
 
-private fun reminderLeadTime(minutes: Int) = if (minutes >= 60) "${minutes / 60} h antes" else "$minutes min antes"
+private fun durationText(minutes: Int) = when {
+    minutes < 60 -> "$minutes min"
+    minutes % 60 == 0 -> "${minutes / 60} h"
+    else -> "${minutes / 60} h ${minutes % 60} min"
+}
+
+private fun reminderLeadTime(minutes: Int) = "${durationText(minutes)} antes"
+
+@Composable
+private fun DurationChoices(quick: List<Int>, value: Int, lead: Boolean = false, select: (Int) -> Unit) {
+    var custom by rememberSaveable { mutableStateOf(false) }
+    Choices(quick + 0, if (value in quick) value else 0, {
+        if (it == 0) custom = true else select(it)
+    }) { if (it > 0) (if (lead) reminderLeadTime(it) else durationText(it)) else if (value in quick) "Personalizado" else durationText(value) }
+    if (custom) {
+        var hours by rememberSaveable { mutableIntStateOf(value / 60) }
+        var minutes by rememberSaveable { mutableIntStateOf(value % 60) }
+        val total = hours * 60 + minutes
+        AlertDialog(onDismissRequest = { custom = false }, title = { Text("Duración personalizada") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Elige entre 1 minuto y 3 horas.")
+                    ScheduleChoice("Horas", (0..3).toList(), hours, {
+                        hours = it
+                        if (hours == 3) minutes = 0
+                    }) { "$it h" }
+                    ScheduleChoice("Minutos", if (hours == 3) listOf(0) else (0..59).toList(), minutes, { minutes = it }) { "$it min" }
+                }
+            }, confirmButton = {
+                TextButton(enabled = total in 1..180, onClick = { select(total); custom = false }) { Text("Aplicar") }
+            }, dismissButton = { TextButton(onClick = { custom = false }) { Text("Cancelar") } })
+    }
+}
 
 /** Sound, vibration and snooze of the alarm mode. The sounds are the phone's own, chosen with Android's picker. */
 @Composable
@@ -2717,7 +2984,11 @@ private fun ReminderAlarmSettings(state: AccountState, actions: AccountActions, 
     }
     AccountSettingsSwitch("Vibrar", "", state.settings.alarmVibrate) { actions.setAlarmVibrate(it) }
     Text("Posponer", style = MaterialTheme.typography.titleSmall)
-    Choices(com.example.findme.data.local.ALARM_SNOOZE_CHOICES, state.settings.alarmSnoozeMinutes, actions::setAlarmSnoozeMinutes) { "$it min" }
+    DurationChoices(com.example.findme.data.local.ALARM_SNOOZE_CHOICES, state.settings.alarmSnoozeMinutes, select = actions::setAlarmSnoozeMinutes)
+    ScheduleChoice("Duración del sonido", listOf(30, 60, 120, 180, 300), state.settings.options.ringSeconds,
+        { seconds -> actions.updateOptions { it.copy(ringSeconds = seconds) } }) {
+        if (it < 60) "$it segundos" else "${it / 60} min"
+    }
     if (!fullScreen && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         Text("Android no deja que la alarma se muestre sobre la pantalla bloqueada; sonará, pero solo verás la notificación.",
             color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2913,11 +3184,35 @@ private fun AttendancePanel(state: AccountState, actions: AccountActions) {
         val zone = state.profile?.zone() ?: ZoneId.systemDefault()
         val now = profileClock(zone)
         val since = state.settings.attendanceSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: now.toLocalDate()
-        val summaries = remember(state.schedules, state.autoPlaces, state.attendance, since, now.toLocalDate(), now.hour) {
+        val summaries = remember(state.schedules, state.autoPlaces, state.attendance, since, now.toLocalDate(), now.hour, now.minute) {
             com.example.findme.attendance.Attendance.summaries(state.schedules, state.autoPlaces, state.attendance, since, now)
         }
         if (summaries.isEmpty()) Text("Aún no terminó ninguna clase o turno desde el ${since.longDate()}.",
             color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+        if (summaries.isNotEmpty()) {
+            val target = state.settings.options.minimumAttendance
+            ScheduleChoice("Asistencia mínima", (1..100).toList().reversed(), target,
+                { value -> actions.updateOptions { it.copy(minimumAttendance = value) } }) { "$it %" }
+            val week = Attendance.week(summaries.flatMap { it.days }, state.settings.options.firstSeen, now.toLocalDate())
+            Text("Esta semana · ${week.present} asistencias y ${week.absent} faltas", style = MaterialTheme.typography.titleSmall)
+            Text(if (week.observed > 0) "Llegada detectada a tiempo en ${week.onTime} de ${week.observed} registros automáticos."
+                else "Aún no hay horas de llegada detectadas esta semana.", style = MaterialTheme.typography.bodySmall)
+            Text("La detección del teléfono puede retrasarse. Las marcas manuales quedan fuera de la puntualidad.",
+                style = MaterialTheme.typography.bodySmall, color = TextMuted)
+            summaries.groupBy { it.schedule.title.trim().lowercase() }.values.forEach { group ->
+                val present = group.sumOf { it.attended }
+                val absent = group.sumOf { it.missed }
+                if (present + absent > 0) {
+                    val rate = 100 * present / (present + absent)
+                    val remaining = Attendance.remainingAbsences(present, absent, target)
+                    val label = if (rate < target) "Por debajo de la meta de $target %"
+                        else "Puedes faltar $remaining veces seguidas y mantener el $target %"
+                    Text("${group.first().schedule.title} · $rate %", style = MaterialTheme.typography.titleSmall)
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+            }
+            Text("Toca una actividad para revisar o corregir fechas.", style = MaterialTheme.typography.bodySmall)
+        }
         summaries.forEach { summary -> AttendanceRow(summary, state, actions) }
     }
 }
@@ -2937,10 +3232,10 @@ private fun AttendanceRow(summary: com.example.findme.attendance.Attendance.Summ
             ).joinToString(" · "), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
         Text(summary.rate?.let { "$it %" } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-            color = when { summary.rate == null -> TextMuted; summary.rate!! >= 80 -> StatusGreenText; else -> MaterialTheme.colorScheme.error })
+            color = when { summary.rate == null -> TextMuted; summary.rate!! >= state.settings.options.minimumAttendance -> StatusGreenText; else -> MaterialTheme.colorScheme.error })
         Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = TextMuted)
     }
-    if (open) summary.days.take(10).forEach { day ->
+    if (open) summary.days.forEach { day ->
         val date = day.occurrence.originalDate.toString()
         Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(day.occurrence.window.start.toLocalDate().longDate() +

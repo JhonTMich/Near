@@ -23,6 +23,7 @@ interface AccountActions {
     fun saveProfile(name: String, username: String) {}
     fun setAlert(alert: AccountAlert, enabled: Boolean) {}
     fun setTheme(theme: AppTheme) {}
+    fun updateOptions(edit: (com.example.findme.data.local.PersonalOptions) -> com.example.findme.data.local.PersonalOptions) {}
     fun setReminders(enabled: Boolean) {}
     /** How early, and whether as a notification or an alarm, to remind of one kind of activity. */
     fun setKindReminder(kind: com.example.findme.data.local.ReminderKind, reminder: com.example.findme.data.local.KindReminder) {}
@@ -41,6 +42,7 @@ interface AccountActions {
     fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) {}
     /** Ends the activity in progress at the current minute, only for this date. */
     fun endActivityNow(id: String, originalDate: String) {}
+    fun undoDelete(id: String) {}
     fun deleteSchedule(id: String) {}
     fun importSchedules(draftId: String, activities: List<ScheduleDto>) {}
     /** [start] and [end] are inclusive "yyyy-MM-dd" dates in the owner's zone. */

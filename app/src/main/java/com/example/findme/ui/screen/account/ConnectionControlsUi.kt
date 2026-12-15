@@ -1,5 +1,6 @@
 package com.example.findme.ui.screen.account
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -108,6 +109,23 @@ internal fun ConnectionSettingsSheet(
             if (scheduleMode == 1) Text("Tu contacto puede buscar huecos en común. Los títulos y lugares de tu horario quedan privados.",
                 color = TextSecondary, style = MaterialTheme.typography.bodySmall)
             PreferenceSwitch("Compartir mi estado", "Si lo desactivas, esta persona deja de ver tu estado compartido.", shareStatus) { shareStatus = it }
+            val options = state.settings.options
+            PreferenceSwitch("Favorito", "Aparece primero en este teléfono.", person.id in options.favorites) { favorite ->
+                actions.updateOptions { it.copy(favorites = if (favorite) it.favorites + person.id else it.favorites - person.id) }
+            }
+            val expires = options.mutedUntil[person.id]?.takeIf { it > System.currentTimeMillis() }
+            Text(expires?.let { "Silenciado hasta " + Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("dd/MM HH:mm")) } ?: "Silenciar temporalmente en este teléfono",
+                style = MaterialTheme.typography.titleSmall)
+            FlowRow {
+                listOf(1, 8, 24, 0).forEach { hours ->
+                    TextButton(onClick = {
+                        val until = System.currentTimeMillis() + hours * 3_600_000L
+                        actions.updateOptions { it.copy(mutedUntil = if (hours == 0) it.mutedUntil - person.id
+                            else it.mutedUntil + (person.id to until)) }
+                    }) { Text(if (hours == 0) "Reanudar" else "$hours h") }
+                }
+            }
             PreferenceSwitch("Silenciar avisos", "No recibirás notificaciones de sus mensajes ni de sus cambios de estado.", muted) { muted = it }
             Button(onClick = {
                 submitted = true

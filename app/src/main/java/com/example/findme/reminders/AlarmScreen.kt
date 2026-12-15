@@ -2,6 +2,8 @@ package com.example.findme.reminders
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -62,25 +64,30 @@ internal fun AlarmScreen(ringing: ReminderAlarm.Ringing, onStop: () -> Unit, onS
         Box(Modifier.fillMaxWidth().fillMaxHeight(.6f).background(Brush.verticalGradient(listOf(BackdropGlow, Color.Transparent))))
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.weight(.4f))
-            Box(Modifier.size(260.dp), contentAlignment = Alignment.Center) {
-                Ripples(MaterialTheme.colorScheme.primary)
-                RingingClock(time, Modifier.size(190.dp))
-            }
-            Spacer(Modifier.height(20.dp))
-            Text(time.format(clock), fontSize = 72.sp, fontWeight = FontWeight.Light, color = TextPrimary)
-            startsLabel(ringing.startsAt, instant)?.let { label ->
-                Surface(shape = CircleShape, color = AccentContainer, contentColor = MaterialTheme.colorScheme.primary) {
-                    Text(label, Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val diameter = (maxHeight * .46f).coerceIn(72.dp, 260.dp)
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
+                        Ripples(MaterialTheme.colorScheme.primary)
+                        RingingClock(time, Modifier.size(diameter * .74f))
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text(time.format(clock), fontSize = if (diameter < 148.dp) 40.sp else 64.sp, fontWeight = FontWeight.Light, color = TextPrimary)
+                    startsLabel(ringing.startsAt, instant)?.let { label ->
+                        Surface(shape = CircleShape, color = AccentContainer, contentColor = MaterialTheme.colorScheme.primary) {
+                            Text(label, Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Text(ringing.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        color = TextPrimary, textAlign = TextAlign.Center)
+                    if (ringing.body.isNotBlank()) Text(ringing.body, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary, textAlign = TextAlign.Center)
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            Text(ringing.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                color = TextPrimary, textAlign = TextAlign.Center)
-            if (ringing.body.isNotBlank()) Text(ringing.body, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyLarge,
-                color = TextSecondary, textAlign = TextAlign.Center)
-            Spacer(Modifier.weight(.6f))
+            Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (ringing.snoozeUntil != null) FilledTonalButton(onClick = onSnooze, Modifier.fillMaxWidth().height(58.dp)) {
                     Icon(Icons.Default.Snooze, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp))

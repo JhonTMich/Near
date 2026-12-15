@@ -13,6 +13,7 @@ import com.example.findme.util.NotificationStyle.near
 object NotificationHelper {
     const val OPEN_PEOPLE = "com.example.findme.OPEN_PEOPLE"
     const val OPEN_SCHEDULE = "com.example.findme.OPEN_SCHEDULE"
+    const val SCHEDULE_DATE = "schedule_date"
     const val OPEN_UPDATE = "com.example.findme.OPEN_UPDATE"
 
     /** One Android channel per kind, so each can also be silenced from the system settings. */
@@ -47,6 +48,12 @@ object NotificationHelper {
     /** Opens Near on your schedule, e.g. from the alarm icon in the status bar. */
     fun openSchedule(context: Context): PendingIntent = open(context, OPEN_SCHEDULE)
 
+    fun openDate(context: Context, day: java.time.LocalDate): PendingIntent {
+        val intent = Intent(context, com.example.findme.MainActivity::class.java).setAction(OPEN_SCHEDULE)
+            .putExtra(SCHEDULE_DATE, day.toString())
+        return PendingIntent.getActivity(context, day.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
     /** Status and activity changes of one person replace each other instead of piling up. */
     fun personId(personId: String) = "person:$personId".hashCode()
     fun messageId(messageId: String) = "message:$messageId".hashCode()
@@ -71,7 +78,10 @@ object NotificationHelper {
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
     }
 
-    fun show(context: Context, channel: Channel, id: Int, title: String, text: String, reply: Reply? = null, alertAgain: Boolean = false) {
+    fun show(context: Context, channel: Channel, id: Int, title: String, text: String, reply: Reply? = null, alertAgain: Boolean = false,
+             owner: String? = reply?.owner, hide: Boolean = false) {
+        val silent = owner != null && NoticeHistory.record(context, owner, id, title,
+            if (reply != null) "Mensaje recibido" else text, channel == Channel.Statuses || channel == Channel.Activities)
         createNotificationChannel(context)
         val target = open(context, when (channel) {
             Channel.Reminders -> OPEN_SCHEDULE
@@ -83,6 +93,10 @@ object NotificationHelper {
             // A message that can be answered reads like a chat, with who sent it; the rest as plain text.
             .setStyle(if (reply != null) chat(context, channel, title, text) else NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(target)
+            .apply {
+                if (silent) setSilent(true)
+                if (hide) setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            }
             .setOnlyAlertOnce(!alertAgain).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(if (channel == Channel.Messages) NotificationCompat.CATEGORY_MESSAGE else if (channel == Channel.Reminders) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
             .near(context, channel, title)
@@ -90,7 +104,7 @@ object NotificationHelper {
             .build()
         try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.notify(id, notification) }
         catch (_: SecurityException) { }
-        NotificationStyle.summarize(context, channel, target, NotificationStyle.Line(id, title, text, System.currentTimeMillis()))
+        if (!hide) NotificationStyle.summarize(context, channel, target, NotificationStyle.Line(id, title, text, System.currentTimeMillis()))
     }
 
     private fun chat(context: Context, channel: Channel, sender: String, text: String): NotificationCompat.MessagingStyle {
@@ -104,6 +118,6 @@ object NotificationHelper {
     fun showMessageNotification(context: Context, id: String, sender: String, message: String, reply: Reply? = null) =
         show(context, Channel.Messages, messageId(id), sender, message, reply)
 
-    fun showStatusNotification(context: Context, personId: String, title: String, message: String, activity: Boolean = false) =
-        show(context, if (activity) Channel.Activities else Channel.Statuses, personId(personId), title, message)
+    fun showStatusNotification(context: Context, personId: String, title: String, message: String, activity: Boolean = false, owner: String? = null) =
+        show(context, if (activity) Channel.Activities else Channel.Statuses, personId(personId), title, message, owner = owner)
 }
