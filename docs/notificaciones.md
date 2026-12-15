@@ -10,7 +10,7 @@ actividades antes de que empiecen (alarmas del teléfono). El envío requiere qu
 | Inicio de actividades | Una persona conectada empieza una actividad que comparte contigo | Push (pg_cron cada minuto) |
 | Cambios de estado | Alguien comparte, cambia o quita su estado, o este vence | Push (disparador y pg_cron) |
 | Mensajes recibidos | Te llega un mensaje rápido | Push (disparador) |
-| Antes de tus actividades | 10 min, 30 min o 1 h antes de cada actividad tuya | Alarma local, sin red |
+| Antes de tus actividades | De 1 a 180 minutos antes, según el tipo o la actividad | Alarma local, sin red |
 | Ya está libre | Pediste «Avísame cuando esté libre» y esa persona terminó su actividad o estado | Push (pg_cron cada minuto) |
 | Planes | Te proponen un plan, o responden al que propusiste | Push (disparador) |
 | Sincronización de horarios | Te solicitan sincronizar tu horario, o aceptan tu solicitud | Push (disparador) |
@@ -26,25 +26,23 @@ actividades antes de que empiecen (alarmas del teléfono). El envío requiere qu
 - El recordatorio está apagado por defecto. Llega a la hora exacta si Android permite alarmas exactas;
   si no, puede retrasarse unos minutos (la app ofrece permitirlas).
 
-### Modo alarma (opcional)
+### Alarmas en Near 2.0.0
 
-En Perfil → Notificaciones → *Antes de tus actividades* se puede activar **Sonar como alarma**. En vez
-de una notificación, el recordatorio suena como un despertador:
+En **Perfil → Alarmas y recordatorios** puedes configurar clases y trabajo por modalidad. En **Horario → ⋮ → Avisos de esta actividad** puedes reemplazar la regla general, añadir varias anticipaciones diferentes o silenciar esa actividad. Los cambios de avisos se guardan por cuenta en este teléfono.
 
-- Se programa con `setAlarmClock`, así que es exacto, no lo retrasa el ahorro de batería y aparece el
-  icono de alarma en la barra de estado.
-- Suena en el canal de alarma de Android (respeta su volumen y el modo No molestar deja pasar las
-  alarmas) con el sonido elegido en el selector de sonidos de alarma del sistema, o con el
-  predeterminado del teléfono. Si el sonido elegido ya no existe, usa el predeterminado.
-- Vibra (se puede desactivar) y muestra una pantalla completa sobre la pantalla bloqueada con
-  *Detener* y *Posponer* (5, 10 o 15 min). Posponer nunca la hace sonar después del inicio de la actividad.
-- Si nadie la detiene, deja de sonar a los dos minutos y queda el recordatorio como notificación normal.
-- *Probar la alarma* la hace sonar al momento con los ajustes actuales.
+- Para una clase a las 08:00, elige 1 h 25 min de anticipación para que la alarma suene a las 06:35. Con el aviso previo de 15 min verás una notificación silenciosa a las 06:20. Puedes elegir 5, 10, 15 o 30 min o desactivarla.
+- **Omitir una vez** afecta solo a esa alarma de esa fecha. Deslizar el aviso previo conserva la alarma. Puedes restaurarla antes de que llegue su hora desde **Hoy** o **Perfil**. El widget **Near · Mi día** también permite omitir la próxima alarma.
+- Cuando ya suena, **Detener** o descartar la notificación corta el sonido y la vibración. En Near hay un botón para detenerla desde cualquier pestaña. Si no haces nada, se detiene al alcanzar la duración elegida (30 s, 1, 2, 3 o 5 min) y queda un recordatorio normal.
+- **Posponer** permite elegir entre 1 y 180 min y nunca programa un aviso después del inicio. Cada aplazamiento se comprueba contra la actividad actual. Si coinciden dos alarmas, se atienden en orden.
+- **Pausar alarmas hoy** respeta la fecha local en la que sonaría cada alarma. Los avisos normales siguen activos. La omisión y la pausa se conservan al reiniciar.
+- **Avisar al salir** usa el tiempo de traslado. Si coincide con un aviso de preparación, Near conserva este último para evitar duplicados. Puedes silenciar la salida cuando el teléfono ya está en un lugar guardado de la misma categoría. El aviso por llegar tarde tiene su propio interruptor.
+- Prueba el sonido o programa una prueba en un minuto. Revisa en Perfil si Android bloquea las notificaciones, las alarmas exactas o la pantalla completa. Si el sistema impide arrancar el servicio de audio, Near intenta mostrar un recordatorio normal.
 
-Requisitos y respaldo: sin el permiso de alarmas exactas Android puede impedir que la alarma arranque
-desde segundo plano; en ese caso llega la notificación de siempre. En Android 14+ la pantalla completa
-necesita el permiso *Notificaciones de pantalla completa* (la app enlaza a ese ajuste); sin él suena
-igual, pero solo se ve la notificación con sus botones.
+### Avisos de personas
+
+El **Modo descanso** y el silencio temporal de una conexión se aplican en este teléfono. El modo descanso puede cruzar la medianoche y deja activas tus alarmas. Los cambios rápidos de estado de una misma persona se agrupan durante un minuto. Al sincronizar, Near puede avisarte de cambios en actividades que sigues.
+
+**Avisos recientes** muestra hasta 50 entradas de las últimas 24 horas. Los mensajes se identifican por el remitente, sin copiar el contenido del chat al historial. Puedes borrarlo desde Perfil. También se limpia al salir de la cuenta.
 
 ## Piezas
 

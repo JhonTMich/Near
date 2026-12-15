@@ -46,10 +46,12 @@ import java.time.ZonedDateTime
 data class AccountState(
     val settings: AccountSettings = AccountSettings(),
     val lastSync: Instant? = null,
+    val deleting: Map<String, String> = emptyMap(),
     val alarmTestMessage: String? = null,
     val syncIssue: Boolean = false,
     val peopleRevision: Int = 0,
     val scheduleRevision: Int = 0,
+    val scheduleDate: java.time.LocalDate? = null,
     val initializing: Boolean = true,
     val signedIn: Boolean = false,
     val busy: Boolean = false,
@@ -67,6 +69,7 @@ data class AccountState(
     val schedules: List<ScheduleDto> = emptyList(),
     val savedScheduleDraftId: String? = null,
     val scheduleDrafts: List<ScheduleDraft> = emptyList(),
+    val protectedTime: List<ProtectedTime> = emptyList(),
     val statuses: List<StatusOverrideDto> = emptyList(),
     val connections: List<PersonConnection> = emptyList(),
     val profiles: List<AccountProfile> = emptyList(),
@@ -89,6 +92,7 @@ data class AccountState(
     val freeAlerts: List<FreeAlert> = emptyList(),
     /** Plans sent or received by this account. */
     val plans: List<PlanProposal> = emptyList(),
+    val groupPlanPolls: List<GroupPlanPoll> = emptyList(),
     /** Places saved on this phone for the automatic status; they are never sent anywhere. */
     val autoPlaces: List<com.example.findme.places.AutoPlace> = emptyList(),
     /** Private groups of this account and who is in each. */
@@ -164,6 +168,8 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                     launch { activateAutoPlaces(id) }
                     // Show the last successful sync at once, then refresh it from the network.
                     restoreCache(id)
+                    ScheduleDraftStore.observe(getApplication(), id).first().filter { it.sync == DraftSync.Pending }
+                        .forEach { ScheduleEditWorker.enqueue(getApplication(), id, it.id) }
                     refresh()
                 }
                 // The token was renewed after failing: catch up with what changed meanwhile.
@@ -178,7 +184,16 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 val id = repository.auth.accountId() ?: return@collectLatest
                 preferences.settings(id).combine(ScheduleDraftStore.observe(getApplication(), id), ::Pair)
                     .collect { (settings, drafts) ->
-                        if (repository.auth.accountId() == id) _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
+                        if (repository.auth.accountId() == id) {
+                            val before = _state.value.scheduleDrafts
+                            _state.update { it.copy(settings = settings, scheduleDrafts = drafts) }
+                            if (drafts.any { next -> next.sync == DraftSync.Synced &&
+                                    before.any { it.id == next.id && it.sync == DraftSync.Pending } }) {
+                                // A worker updated the remote schedule while the editor was away.
+                                _state.first { !it.busy }
+                                refresh()
+                            }
+                        }
                     }
             }
         }
@@ -328,7 +343,9 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val pausesRequest = async { readSection("schedule pauses", repository::pauses) }
             val freeAlertsRequest = async { readSection("free alerts", repository::freeAlerts) }
             val plansRequest = async { readSection("plans", repository::plans) }
+            val protectedTimeRequest = async { readSection("protected time", repository::protectedTime) }
             val groupsRequest = async { readSection("groups", repository::groups) }
+            val groupPlanPollsRequest = async { readSection("group plan polls", repository::groupPlanPolls) }
             val groupMembersRequest = async { readSection("group members", repository::groupMembers) }
             val remoteProfile = profileRequest.await()
             val remoteConnections = connectionsRequest.await()
@@ -343,7 +360,9 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val remotePauses = pausesRequest.await()
             val remoteFreeAlerts = freeAlertsRequest.await()
             val remotePlans = plansRequest.await()
+            val remoteProtectedTime = protectedTimeRequest.await()
             val remoteGroups = groupsRequest.await()
+            val remoteGroupPlanPolls = groupPlanPollsRequest.await()
             val remoteGroupMembers = groupMembersRequest.await()
             if (repository.auth.currentUserOrNull()?.id != id) return@coroutineScope
 
@@ -390,7 +409,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 scheduleFollowRequests = remoteFollows,
                 freeAlerts = (remoteFreeAlerts ?: previous?.freeAlerts.orEmpty()).filter { it.targetId in peopleIds },
                 plans = (remotePlans ?: previous?.plans.orEmpty()).filter { it.senderId in peopleIds || it.recipientId in peopleIds },
+                protectedTime = remoteProtectedTime ?: previous?.protectedTime.orEmpty(),
                 groups = remoteGroups ?: previous?.groups.orEmpty(),
+                groupPlanPolls = (remoteGroupPlanPolls ?: previous?.groupPlanPolls.orEmpty())
+                    .filter { poll -> poll.ownerId == id || poll.ownerId in peopleIds },
                 groupMembers = (remoteGroupMembers ?: previous?.groupMembers.orEmpty()).filter { it.memberId in peopleIds },
                 othersSchedules = schedules.filter { it.userId != id }, othersStatuses = statuses.filter { it.userId != id }, personSchedules = schedules.filter { it.userId == selected?.id },
                 personStatuses = statuses.filter { it.userId == selected?.id }, lastSync = syncedAt, syncIssue = !complete,
@@ -399,7 +421,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             val current = _state.value
             if (remoteSignals != null && remotePreferences != null && remoteProfiles != null && remoteConnections != null) {
                 val newSignals = messageNotifications.update(id, signals, current.settings.messages)
-                current.controls.notifiable(newSignals).forEach { signal ->
+                current.controls.notifiable(newSignals).filterNot { current.settings.options.silenced(it.senderId) }.forEach { signal ->
                     val sender = profiles.find { it.id == signal.senderId }?.let(current.controls::nameOf) ?: "Tu gente"
                     NotificationHelper.showMessageNotification(getApplication(), signal.id, sender, signal.message,
                         NotificationHelper.Reply(id, signal.senderId, messages.map { it.message }.filter { it.trim().length in 1..240 }.distinct().take(5)))
@@ -534,35 +556,48 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             }
             val previous = knownStatuses.put(person.id, key)
             // A silenced person's changes are still tracked, so unsilencing does not replay them.
-            if (previous != null && previous != key && !controls.isMuted(person.id)) {
+            if (previous != null && previous != key && !controls.isMuted(person.id) && !state.settings.options.silenced(person.id)) {
                 val name = controls.nameOf(person)
                 when {
                     status is UserCurrentStatus.Override && state.settings.statuses ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.statusText(status.customLocation, status.customMessage))
+                            PushAlerts.statusText(status.customLocation, status.customMessage), owner = own)
                     status is UserCurrentStatus.InClass && state.settings.activities ->
                         NotificationHelper.showStatusNotification(getApplication(), person.id, name,
-                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true)
+                            PushAlerts.activityText(status.currentSchedule.title, status.currentSchedule.location), activity = true, owner = own)
                     previous.startsWith("status:") && state.settings.statuses ->
-                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED)
+                        NotificationHelper.showStatusNotification(getApplication(), person.id, name, PushAlerts.STATUS_ENDED, owner = own)
                 }
             }
         }
     }
 
     fun openPeople() { _state.update { it.copy(peopleRevision = it.peopleRevision + 1) } }
-    fun openSchedule() { _state.update { it.copy(scheduleRevision = it.scheduleRevision + 1) } }
+    fun openSchedule(day: java.time.LocalDate? = null) {
+        _state.update { it.copy(scheduleRevision = it.scheduleRevision + 1, scheduleDate = day) }
+    }
     override fun setAlert(alert: AccountAlert, enabled: Boolean) {
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch { preferences.setAlert(id, alert, enabled) }
     }
     override fun setTheme(theme: AppTheme) { viewModelScope.launch { preferences.setTheme(theme) } }
+    override fun updateOptions(edit: (com.example.findme.data.local.PersonalOptions) -> com.example.findme.data.local.PersonalOptions) {
+        val owner = repository.auth.currentUserOrNull()?.id ?: return
+        viewModelScope.launch {
+            preferences.updateOptions(owner, edit)
+            com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
+            com.example.findme.reminders.LateReminder.schedule(getApplication())
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
+        }
+    }
+
     override fun setReminders(enabled: Boolean) {
         val id = repository.auth.currentUserOrNull()?.id ?: return
         viewModelScope.launch {
             preferences.setReminders(id, enabled)
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
         }
     }
     override fun setKindReminder(kind: ReminderKind, reminder: KindReminder) {
@@ -572,6 +607,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             // An alarm is scheduled as a visible alarm clock, a notification as a plain exact alarm.
             com.example.findme.reminders.ActivityReminders.reschedule(getApplication())
             runCatching { com.example.findme.reminders.LateReminder.schedule(getApplication()) }
+            com.example.findme.widget.NearWidgets.updateAll(getApplication())
             if (!preferences.settings(id).first().anyAlarm) com.example.findme.reminders.ReminderAlarm.cancel(getApplication())
         }
     }
@@ -640,6 +676,30 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         com.example.findme.widget.WidgetStore.clear(getApplication())
         forgetWrites()
     }
+    override fun addProtectedTime(draftId: String, day: Int, start: String, end: String) = perform {
+        require(day in 0..7 && java.time.LocalTime.parse(start) != java.time.LocalTime.parse(end)) {
+            "Elige un intervalo válido."
+        }
+        val owner = repository.userId()
+        val current = repository.protectedTime()
+        if (current.none { it.dayOfWeek == day &&
+                java.time.LocalTime.parse(it.startTime) == java.time.LocalTime.parse(start) &&
+                java.time.LocalTime.parse(it.endTime) == java.time.LocalTime.parse(end) }) {
+            repository.addProtectedTime(day, start, end)
+        }
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        val rows = repository.protectedTime()
+        _state.update { it.copy(protectedTime = rows, savedScheduleDraftId = draftId, notice = "Franja protegida.") }
+    }
+
+    override fun deleteProtectedTime(id: String) = perform {
+        val owner = repository.userId()
+        repository.deleteProtectedTime(id)
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        _state.update { old -> old.copy(protectedTime = old.protectedTime.filterNot { it.id == id },
+            notice = "Franja eliminada.") }
+    }
+
     override fun saveScheduleDraft(draft: ScheduleDraft) = perform(failure = "No se pudo guardar el borrador.") {
         val owner = repository.auth.accountId() ?: return@perform
         ScheduleDraftStore.save(getApplication(), owner, draft)
@@ -668,12 +728,37 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 if (error != null) throw IllegalArgumentException(error)
             }
 
-            val ownerId = repository.userId()
+            val ownerId = requireNotNull(repository.auth.accountId()) { "Inicia sesión para continuar." }
+            val followed = currentSchedules.singleOrNull { it.id == activities.first().id && it.sourceId != null }
+            val app = getApplication<Application>()
+            val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
+            val hasNetwork = connectivity?.let { manager ->
+                manager.getNetworkCapabilities(manager.activeNetwork)
+                    ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } == true
+
+            suspend fun queueEdit() {
+                val editedIds = activities.mapTo(mutableSetOf()) { it.id }
+                val original = currentSchedules.filter { it.id in editedIds }.associateBy { it.id }
+                val draft = ScheduleDraft(draftId, original.keys.singleOrNull(), activities, DraftSync.Pending, original)
+                ScheduleDraftStore.save(app, ownerId, draft)
+                ScheduleEditWorker.enqueue(app, ownerId, draft.id)
+                _state.update { it.copy(savedScheduleDraftId = draftId, notice = "Cambio pendiente de sincronización.") }
+            }
+            if (followed == null && (!hasNetwork || repository.auth.currentUserOrNull()?.id != ownerId)) {
+                queueEdit()
+                return@perform
+            }
+
             scheduleSync.beginWrite()
             try {
-                val followed = currentSchedules.singleOrNull { it.id == activities.first().id && it.sourceId != null }
                 val saved = if (followed == null) {
-                    repository.saveSchedules(activities.map { it.copy(userId = ownerId) })
+                    try {
+                        repository.saveSchedules(activities.map { it.copy(userId = ownerId) })
+                    } catch (_: java.io.IOException) {
+                        queueEdit()
+                        return@perform
+                    }
                 } else {
                     require(activities.size == 1) { "Edita una sola actividad sincronizada a la vez." }
                     val activity = activities.single()
@@ -812,6 +897,22 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         _state.update { old -> old.copy(freeAlerts = old.freeAlerts.filterNot { it.targetId == personId }, notice = "Aviso cancelado.") }
     }
 
+    override fun createGroupPlanPoll(id: String, group: String, title: String, options: List<Instant>, duration: Int) = perform {
+        repository.createGroupPlanPoll(id, group, title, options, duration)
+        refreshAfterSave("Votación publicada en Planes de grupo.")
+        _state.update { it.copy(savedScheduleDraftId = id) }
+    }
+
+    override fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) = perform {
+        repository.voteGroupPlanPoll(id, option, available)
+        refreshAfterSave("Voto guardado.")
+    }
+
+    override fun deleteGroupPlanPoll(id: String) = perform {
+        repository.deleteGroupPlanPoll(id)
+        refreshAfterSave("Votación eliminada.")
+    }
+
     override fun proposePlan(draftId: String, personId: String, title: String, location: String, start: Instant, end: Instant) = perform {
         com.example.findme.domain.model.Plans.validate(title, start, end, Instant.now())?.let { throw IllegalArgumentException(it) }
         val owner = repository.userId()
@@ -821,6 +922,22 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         _state.update { old -> old.copy(plans = old.plans + plan, savedScheduleDraftId = draftId,
             notice = "Propuesta enviada a $name. Te avisaremos cuando responda.") }
     }
+    override fun proposePlanTime(draftId: String, id: String, start: Instant, end: Instant) = perform {
+        val owner = repository.userId()
+        val plan = repository.proposePlanTime(id, start, end)
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        _state.update { old -> old.copy(plans = old.plans.map { if (it.id == id) plan else it },
+            savedScheduleDraftId = draftId, notice = "Nueva hora propuesta.") }
+    }
+
+    override fun answerPlanTime(id: String, accept: Boolean, start: String, end: String) = perform {
+        val owner = repository.userId()
+        val plan = repository.answerPlanTime(id, accept, start, end)
+        if (repository.auth.currentUserOrNull()?.id != owner) return@perform
+        _state.update { old -> old.copy(plans = old.plans.map { if (it.id == id) plan else it }) }
+        refreshAfterSave(if (accept) "Plan actualizado en ambos horarios." else "Respuesta enviada.")
+    }
+
     override fun answerPlan(id: String, accept: Boolean) = perform {
         val plan = repository.answerPlan(id, accept)
         _state.update { old -> old.copy(plans = old.plans.map { if (it.id == id) plan else it }) }
@@ -964,7 +1081,27 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         publishWidgetSnapshot()
     }
 
-    override fun deleteSchedule(id: String) = perform {
+    override fun undoDelete(id: String) {
+        _state.update { it.copy(deleting = it.deleting - id) }
+    }
+
+    override fun deleteSchedule(id: String) {
+        val row = _state.value.schedules.find { it.id == id } ?: return
+        val owner = _state.value.profile?.id ?: return
+        if (id in _state.value.deleting) return
+        _state.update { it.copy(deleting = it.deleting + (id to row.title)) }
+        viewModelScope.launch {
+            delay(6_000)
+            while (_state.value.busy && id in _state.value.deleting) delay(150)
+            if (id !in _state.value.deleting || _state.value.profile?.id != owner) return@launch
+            undoDelete(id)
+            if (_state.value.schedules.find { it.id == id } == row) commitDeletion(id, owner)
+            else _state.update { it.copy(notice = "La actividad cambió. Revisa el horario antes de eliminarla.") }
+        }
+    }
+
+    private fun commitDeletion(id: String, owner: String) = perform {
+        if (repository.userId() != owner) return@perform
         val ownerId = repository.userId()
         scheduleSync.beginWrite()
         try {
@@ -983,6 +1120,16 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         snapshotMutex.withLock { saveCurrentCache() }
         publishWidgetSnapshot()
     }
+    override fun saveQuickStatus(status: QuickStatus) = perform {
+        val owner = repository.userId()
+        preferences.saveQuickStatus(owner, status.copy(text = status.text.trim()))
+        _state.update { it.copy(notice = "Atajo guardado en Hoy.") }
+    }
+
+    override fun deleteQuickStatus(text: String) = perform {
+        preferences.deleteQuickStatus(repository.userId(), text)
+    }
+
     override fun setStatus(text: String, minutes: Long) = perform {
         // First, so removing a place saved as a status by an older version cannot remove this one.
         com.example.findme.places.AutoPlaces.moveLegacyStatus(getApplication(), repository.userId())

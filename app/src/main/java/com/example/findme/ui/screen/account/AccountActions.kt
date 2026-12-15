@@ -23,6 +23,7 @@ interface AccountActions {
     fun saveProfile(name: String, username: String) {}
     fun setAlert(alert: AccountAlert, enabled: Boolean) {}
     fun setTheme(theme: AppTheme) {}
+    fun updateOptions(edit: (com.example.findme.data.local.PersonalOptions) -> com.example.findme.data.local.PersonalOptions) {}
     fun setReminders(enabled: Boolean) {}
     /** How early, and whether as a notification or an alarm, to remind of one kind of activity. */
     fun setKindReminder(kind: com.example.findme.data.local.ReminderKind, reminder: com.example.findme.data.local.KindReminder) {}
@@ -34,11 +35,14 @@ interface AccountActions {
     fun testAlarm() {}
     fun scheduleAlarmTest() {}
     fun saveSchedules(draftId: String, activities: List<ScheduleDto>) {}
+    fun addProtectedTime(draftId: String, day: Int, start: String, end: String) {}
+    fun deleteProtectedTime(id: String) {}
     fun saveScheduleDraft(draft: com.example.findme.data.local.ScheduleDraft) {}
     fun discardScheduleDraft(id: String) {}
     fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) {}
     /** Ends the activity in progress at the current minute, only for this date. */
     fun endActivityNow(id: String, originalDate: String) {}
+    fun undoDelete(id: String) {}
     fun deleteSchedule(id: String) {}
     fun importSchedules(draftId: String, activities: List<ScheduleDto>) {}
     /** [start] and [end] are inclusive "yyyy-MM-dd" dates in the owner's zone. */
@@ -46,7 +50,12 @@ interface AccountActions {
     fun deletePause(id: String) {}
     fun notifyWhenFree(personId: String) {}
     fun cancelFreeAlert(personId: String) {}
+    fun createGroupPlanPoll(id: String, group: String, title: String, options: List<java.time.Instant>, duration: Int) {}
+    fun voteGroupPlanPoll(id: String, option: Int, available: Boolean) {}
+    fun deleteGroupPlanPoll(id: String) {}
     fun proposePlan(draftId: String, personId: String, title: String, location: String, start: java.time.Instant, end: java.time.Instant) {}
+    fun proposePlanTime(draftId: String, id: String, start: java.time.Instant, end: java.time.Instant) {}
+    fun answerPlanTime(id: String, accept: Boolean, start: String, end: String) {}
     fun answerPlan(id: String, accept: Boolean) {}
     fun cancelPlan(id: String) {}
     /** Saves the phone's current location as a place that shares [label] on arrival. */
@@ -71,6 +80,8 @@ interface AccountActions {
     fun saveGroup(draftId: String, id: String?, name: String, members: Set<String>) {}
     fun deleteGroup(id: String) {}
     fun sendToGroup(groupId: String, message: QuickMessage) {}
+    fun saveQuickStatus(status: com.example.findme.data.local.QuickStatus) {}
+    fun deleteQuickStatus(text: String) {}
     fun setStatus(text: String, minutes: Long) {}
     fun clearStatus() {}
     fun invite() {}

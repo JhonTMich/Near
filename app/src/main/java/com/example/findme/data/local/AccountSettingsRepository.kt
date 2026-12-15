@@ -9,10 +9,51 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** The whole app is either dark or light; there are no intermediate accents. */
 enum class AppTheme(val label: String) { Dark("Oscuro"), Light("Claro") }
 enum class AccountAlert { Activities, Statuses, Messages }
+
+@Serializable
+data class QuickStatus(val text: String, val minutes: Long) {
+    companion object {
+        val durations = listOf(30L, 60L, 120L, 240L)
+    }
+}
+/** Device preferences, kept separate for each account and edited atomically. */
+@Serializable
+data class PersonalOptions(
+    val preview: Int = 15,
+    val ringSeconds: Int = 120,
+    val late: Boolean = true,
+    val departure: Boolean = true,
+    val skipAtDestination: Boolean = false,
+    val privateAlarms: Boolean = false,
+    val minimumAttendance: Int = 80,
+    val firstSeen: Map<String, Long> = emptyMap(),
+    val favorites: Set<String> = emptySet(),
+    val mutedUntil: Map<String, Long> = emptyMap(),
+    val quiet: Boolean = false,
+    val quietFrom: String = "22:00",
+    val quietUntil: String = "07:00",
+    val colors: Map<String, String> = emptyMap(),
+    val activityRules: Map<String, List<KindReminder>> = emptyMap(),
+    val pausedDay: String? = null,
+    val skipped: Map<String, Long> = emptyMap(),
+    val snoozes: Map<String, Long> = emptyMap()
+) {
+    fun silenced(person: String, now: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): Boolean {
+        if ((mutedUntil[person] ?: 0L) > now.toInstant().toEpochMilli()) return true
+        if (!quiet) return false
+        val time = now.toLocalTime()
+        val from = java.time.LocalTime.parse(quietFrom)
+        val until = java.time.LocalTime.parse(quietUntil)
+        return if (from < until) time >= from && time < until else time >= from || time < until
+    }
+}
+
 data class AccountSettings(
     val activities: Boolean = true,
     val statuses: Boolean = true,
@@ -25,23 +66,30 @@ data class AccountSettings(
     /** A system alarm sound chosen by the person; null follows Android's default alarm sound. */
     val alarmSound: String? = null,
     val alarmVibrate: Boolean = true,
-    /** How long "Posponer" waits before ringing again: one of [ALARM_SNOOZE_CHOICES]. */
+    /** How long "Posponer" waits before ringing again: from 1 to 180 minutes. */
     val alarmSnoozeMinutes: Int = ALARM_SNOOZE_CHOICES.first(),
     /** Shares «En la calle» outside every saved place; off because it tells people when you are out. */
     val streetStatus: Boolean = false,
     /** Keeps your attendance to university and work activities; off until the person turns it on. */
     val attendance: Boolean = false,
     /** "yyyy-MM-dd" from which attendance counts, so the dates before turning it on are never missed. */
-    val attendanceSince: String? = null
+    val attendanceSince: String? = null,
+    val quickStatuses: List<QuickStatus> = emptyList(),
+    val options: PersonalOptions = PersonalOptions()
 ) {
     /** How and when to remind of [kind]: a class on campus an hour before, a virtual one not at all. */
     fun reminderFor(kind: ReminderKind): KindReminder =
         kindReminders[kind]?.takeIf { kind != ReminderKind.FREE && it.minutes > 0 } ?: KindReminder(0, false)
+    fun rules(schedule: com.example.findme.data.model.ScheduleDto) =
+        options.activityRules[schedule.id] ?: listOf(reminderFor(ReminderKind.of(schedule))).filter { it.minutes > 0 }
+
     /** True when some kind rings as an alarm, so the sound, vibration and snooze matter. */
-    val anyAlarm: Boolean get() = ReminderKind.configurable.any { reminderFor(it).alarm }
+    val anyAlarm: Boolean get() = ReminderKind.configurable.any { reminderFor(it).alarm } ||
+        options.activityRules.values.any { rules -> rules.any { it.alarm } }
 }
 
 /** [minutes] before the start, 0 for no reminder; [alarm] rings (loud, full screen) instead of notifying. */
+@Serializable
 data class KindReminder(val minutes: Int, val alarm: Boolean)
 
 /**
@@ -79,6 +127,20 @@ class AccountSettingsRepository(context: Context) {
     private val store = context.applicationContext.dataStore
     private val themeKey = stringPreferencesKey("app_theme")
     private fun alertKey(id: String, alert: AccountAlert) = booleanPreferencesKey("account_${id}_${alert.name}")
+    private fun optionsKey(id: String) = stringPreferencesKey("account_${id}_options")
+    private fun options(id: String, prefs: Preferences) = prefs[optionsKey(id)]?.let {
+        runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<PersonalOptions>(it) }.getOrNull()
+    } ?: PersonalOptions()
+
+    suspend fun updateOptions(id: String, edit: (PersonalOptions) -> PersonalOptions) {
+        store.edit { prefs ->
+            val updated = edit(options(id, prefs))
+            require(updated.activityRules.values.all { list ->
+                list.all { it.minutes in 1..180 } && list.distinctBy { it.minutes }.size == list.size
+            })
+            prefs[optionsKey(id)] = Json.encodeToString(updated)
+        }
+    }
     private fun remindersKey(id: String) = booleanPreferencesKey("account_${id}_Reminders")
     private fun reminderMinutesKey(id: String) = intPreferencesKey("account_${id}_reminder_minutes")
     private fun alarmKey(id: String) = booleanPreferencesKey("account_${id}_reminder_alarm")
@@ -91,9 +153,31 @@ class AccountSettingsRepository(context: Context) {
     private fun streetKey(id: String) = booleanPreferencesKey("account_${id}_street_status")
     private fun attendanceKey(id: String) = booleanPreferencesKey("account_${id}_attendance")
     private fun attendanceSinceKey(id: String) = stringPreferencesKey("account_${id}_attendance_since")
+    private fun quickStatusKey(id: String) = stringPreferencesKey("account_${id}_quick_statuses")
+    private fun readQuickStatuses(value: String?): List<QuickStatus> =
+        value?.let { runCatching { Json.decodeFromString<List<QuickStatus>>(it) }.getOrNull() }.orEmpty()
+
+    suspend fun saveQuickStatus(id: String, status: QuickStatus) {
+        require(status.text.isNotBlank() && status.text.length <= 120 && status.minutes in QuickStatus.durations)
+        store.edit { prefs ->
+            val previous = readQuickStatuses(prefs[quickStatusKey(id)])
+            prefs[quickStatusKey(id)] = Json.encodeToString((listOf(status) + previous.filterNot {
+                it.text.equals(status.text, ignoreCase = true)
+            }).take(6))
+        }
+    }
+
+    suspend fun deleteQuickStatus(id: String, text: String) {
+        store.edit { prefs ->
+            val previous = readQuickStatuses(prefs[quickStatusKey(id)])
+            prefs[quickStatusKey(id)] = Json.encodeToString(previous.filterNot { it.text == text })
+        }
+    }
+
     private fun theme(value: String?) = AppTheme.entries.find { it.name == value } ?: AppTheme.Dark
     val theme = store.data.map { theme(it[themeKey]) }.distinctUntilChanged()
     fun settings(id: String) = store.data.map { prefs -> AccountSettings(
+        options = options(id, prefs),
         activities = prefs[alertKey(id, AccountAlert.Activities)] ?: true,
         statuses = prefs[alertKey(id, AccountAlert.Statuses)] ?: true,
         messages = prefs[alertKey(id, AccountAlert.Messages)] ?: true,
@@ -102,10 +186,11 @@ class AccountSettingsRepository(context: Context) {
         kindReminders = readKindReminders(id, prefs),
         alarmSound = prefs[alarmSoundKey(id)]?.takeIf { it.isNotBlank() },
         alarmVibrate = prefs[alarmVibrateKey(id)] ?: true,
-        alarmSnoozeMinutes = prefs[alarmSnoozeKey(id)]?.takeIf { it in ALARM_SNOOZE_CHOICES } ?: ALARM_SNOOZE_CHOICES.first(),
+        alarmSnoozeMinutes = prefs[alarmSnoozeKey(id)]?.takeIf { it in 1..180 } ?: ALARM_SNOOZE_CHOICES.first(),
         streetStatus = prefs[streetKey(id)] ?: false,
         attendance = prefs[attendanceKey(id)] ?: false,
-        attendanceSince = prefs[attendanceSinceKey(id)]
+        attendanceSince = prefs[attendanceSinceKey(id)],
+        quickStatuses = readQuickStatuses(prefs[quickStatusKey(id)])
     ) }.distinctUntilChanged()
     suspend fun setAlert(id: String, alert: AccountAlert, enabled: Boolean) {
         store.edit { it[alertKey(id, alert)] = enabled }
@@ -120,7 +205,7 @@ class AccountSettingsRepository(context: Context) {
         } else null
 
         return ReminderKind.configurable.mapNotNull { kind ->
-            val minutes = prefs[kindMinutesKey(id, kind)]?.takeIf { it in KIND_REMINDER_CHOICES }
+            val minutes = prefs[kindMinutesKey(id, kind)]?.takeIf { it in 0..180 }
             val reminder = minutes?.let { KindReminder(it, prefs[kindAlarmKey(id, kind)] ?: false) } ?: legacyDefaults
             reminder?.takeIf { it.minutes > 0 }?.let { kind to it }
         }.toMap()
@@ -140,11 +225,12 @@ class AccountSettingsRepository(context: Context) {
         store.edit {
             it.useExplicitReminders(id)
             it[remindersKey(id)] = enabled
+            if (!enabled) it[optionsKey(id)] = Json.encodeToString(options(id, it).copy(snoozes = emptyMap()))
         }
     }
     suspend fun setKindReminder(id: String, kind: ReminderKind, reminder: KindReminder) {
         require(kind in ReminderKind.configurable)
-        require(reminder.minutes in KIND_REMINDER_CHOICES)
+        require(reminder.minutes in 0..180)
         store.edit {
             it.useExplicitReminders(id)
             it[kindMinutesKey(id, kind)] = reminder.minutes
@@ -158,7 +244,7 @@ class AccountSettingsRepository(context: Context) {
     }
     suspend fun setAlarmVibrate(id: String, enabled: Boolean) { store.edit { it[alarmVibrateKey(id)] = enabled } }
     suspend fun setAlarmSnoozeMinutes(id: String, minutes: Int) {
-        require(minutes in ALARM_SNOOZE_CHOICES)
+        require(minutes in 1..180)
         store.edit { it[alarmSnoozeKey(id)] = minutes }
     }
     suspend fun setStreetStatus(id: String, enabled: Boolean) { store.edit { it[streetKey(id)] = enabled } }

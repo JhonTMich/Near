@@ -54,7 +54,10 @@ internal object WidgetBoundaryAlarm {
             val ends = schedules.occurrencesOn(now.toLocalDate(), zone)
                 .filter { !it.window.start.isAfter(now) && it.window.end.isAfter(now) }
                 .map { it.window.end.toInstant() }
-            starts + ends
+            val departures = schedules.filter { it.travelMinutes > 0 }.mapNotNull {
+                it.nextOccurrence(now)?.leaveAt?.toInstant()
+            }
+            starts + ends + departures
         }
         val expiries = data.statuses.filter { it.isActive }
             .mapNotNull { StatusRepository.parseIsoToInstant(it.expiresAt) }

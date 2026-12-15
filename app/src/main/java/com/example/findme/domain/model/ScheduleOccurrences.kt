@@ -8,6 +8,7 @@ import java.time.temporal.TemporalAdjusters
 
 data class ScheduleOccurrence(val schedule: ScheduleDto, val originalDate: LocalDate, val window: ScheduleWindow) {
     val date: LocalDate get() = window.start.toLocalDate()
+    val leaveAt: ZonedDateTime get() = window.start.minusMinutes(schedule.travelMinutes.toLong())
 }
 
 /** Dates are interpreted in the schedule owner's zone. Overnight occurrences keep their original start date. */
@@ -21,7 +22,7 @@ fun ScheduleDto.occurrences(from: LocalDate, through: LocalDate, zone: ZoneId): 
     val first = from.with(TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(dayOfWeek)))
     val recurring = generateSequence(first) { it.plusWeeks(1) }
         .takeWhile { !it.isAfter(through) }
-        .filterNot { occurrenceExceptions.containsKey(it.toString()) }
+        .filter { repeatsInWeek(it) && !occurrenceExceptions.containsKey(it.toString()) }
         .mapNotNull { occurrence(it, it, zone) }
     val moved = occurrenceExceptions.asSequence().mapNotNull { (original, exception) ->
         val originalDate = runCatching { LocalDate.parse(original) }.getOrNull() ?: return@mapNotNull null
@@ -49,8 +50,23 @@ fun List<ScheduleDto>.occurrencesOn(date: LocalDate, zone: ZoneId): List<Schedul
 /** An exception can suppress at most one weekly start. Include an extra week if today's start passed. */
 fun ScheduleDto.nextOccurrence(after: ZonedDateTime): ScheduleOccurrence? {
     val from = after.toLocalDate()
-    val lastRecurring = from.plusWeeks(occurrenceExceptions.size.toLong() + 1)
+    val interval = if (cycleWeek == 0) 1L else 2L
+    val lastRecurring = oneOffDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        ?: from.plusWeeks((occurrenceExceptions.size.toLong() + 1) * interval)
     return occurrences(from, lastRecurring, after.zone)
         .filter { it.window.start.isAfter(after) }
         .minByOrNull { it.window.start.toInstant() }
 }
+
+/** Also includes trips starting the evening before an early appointment. */
+fun List<ScheduleDto>.withTravelOn(day: LocalDate, zone: ZoneId): List<ScheduleOccurrence> {
+    val end = day.plusDays(1).atStartOfDay(zone)
+    return flatMap { it.occurrences(day.minusDays(1), day.plusDays(1), zone).toList() }
+        .filter { it.window.end > day.atStartOfDay(zone) && it.leaveAt < end }
+        .sortedBy { it.leaveAt.toInstant() }
+}
+
+fun ScheduleOccurrence.insufficientTravel(others: List<ScheduleOccurrence>) =
+    schedule.travelMinutes > 0 && others.any {
+        it != this && it.window.end > leaveAt && it.window.start < window.start
+    }

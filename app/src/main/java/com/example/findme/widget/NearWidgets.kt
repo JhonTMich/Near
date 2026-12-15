@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Both home-screen widgets share the cached data and the background work that refreshes it. */
+/** The home-screen widgets share the cached data and the background work that refreshes it. */
 object NearWidgets {
     private val renderMutex = Mutex()
 
@@ -34,6 +34,7 @@ object NearWidgets {
         coroutineScope {
             launch { updateWidgets(context, ConnectionWidgetReceiver::class.java, ConnectionWidget()) }
             launch { updateWidgets(context, PeopleWidgetReceiver::class.java, PeopleWidget()) }
+            launch { updateWidgets(context, DayWidgetReceiver::class.java, DayWidget()) }
         }
     }
 
@@ -70,7 +71,7 @@ object NearWidgets {
     /** True while at least one Near widget of either kind is on the home screen. */
     fun anyPlaced(context: Context): Boolean {
         val manager = AppWidgetManager.getInstance(context) ?: return false
-        return listOf(ConnectionWidgetReceiver::class.java, PeopleWidgetReceiver::class.java).any { receiver ->
+        return listOf(ConnectionWidgetReceiver::class.java, PeopleWidgetReceiver::class.java, DayWidgetReceiver::class.java).any { receiver ->
             runCatching { manager.getAppWidgetIds(ComponentName(context, receiver)).isNotEmpty() }.getOrDefault(false)
         }
     }

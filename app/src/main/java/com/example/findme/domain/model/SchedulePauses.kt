@@ -20,7 +20,7 @@ fun List<ScheduleDto>.withPauses(pauses: List<SchedulePause>): List<ScheduleDto>
         if (ranges.isEmpty()) return@map clean
         val added = ranges.flatMap { (start, end) ->
             generateSequence(start.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(schedule.dayOfWeek)))) { it.plusWeeks(1) }
-                .takeWhile { !it.isAfter(end) }.toList()
+                .takeWhile { !it.isAfter(end) }.filter(schedule::repeatsInWeek).toList()
         }.map { it.toString() }.filterNot { clean.occurrenceExceptions.containsKey(it) }
         if (added.isEmpty()) clean
         else clean.copy(occurrenceExceptions = clean.occurrenceExceptions + added.associateWith { ScheduleException(cancelled = true, paused = true) })

@@ -35,13 +35,42 @@ object WidgetStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     fun decode(value: String?): WidgetData? = value?.let { runCatching { json.decodeFromString<WidgetData>(it) }.getOrNull() }
 
+    /** Compare copies by their source, never by a contact's private schedule. */
+    internal fun changedCopies(owner: String, previous: List<ScheduleDto>, current: List<ScheduleDto>): List<ScheduleDto> {
+        val old = previous.filter { it.userId == owner && it.sourceId != null }.associateBy { it.sourceId }
+        return current.filter { row ->
+            val before = old[row.sourceId]
+            row.userId == owner && row.sourceId != null && !row.followedCustomized &&
+                before != null && before.sourceOwnerId == row.sourceOwnerId && before.copy(id = row.id) != row
+        }
+    }
+
+    private suspend fun notifyChanges(context: Context, owner: String, rows: List<ScheduleDto>) {
+        if (rows.isEmpty()) return
+        val settings = com.example.findme.data.local.AccountSettingsRepository(context).settings(owner).first()
+        if (!settings.activities) return
+        val cache = com.example.findme.data.local.AccountCache.load(context, owner) ?: return
+        val controls = com.example.findme.domain.model.ConnectionControls(owner, cache.connections, cache.preferences)
+        for ((source, changes) in rows.groupBy { it.sourceOwnerId }) {
+            if (source == null || controls.forPerson(source) == null || controls.isMuted(source) ||
+                settings.options.silenced(source)) continue
+            if (data(context)?.owner != owner) return
+            com.example.findme.util.NotificationHelper.show(context,
+                com.example.findme.util.NotificationHelper.Channel.Activities, "sync:$source".hashCode(),
+                "Cambió tu horario sincronizado", changes.joinToString(" · ", limit = 3) { it.title },
+                owner = owner, hide = settings.options.privateAlarms)
+        }
+    }
+
     suspend fun publish(context: Context, owner: String, profiles: List<AccountProfile>, schedules: List<ScheduleDto>,
                         statuses: List<StatusOverrideDto>, requestedAt: Long = Long.MAX_VALUE,
                         remoteSync: Boolean = true, canPublish: () -> Boolean = { true }) {
+        var changes = emptyList<ScheduleDto>()
         context.dataStore.edit {
             if (!canPublish()) return@edit
             val cached = decode(it[cacheKey])
             if (cached?.owner == owner && cached.syncedAt > requestedAt) return@edit
+            if (remoteSync && cached?.owner == owner) changes = changedCopies(owner, cached.schedules, schedules)
             val now = System.currentTimeMillis()
             val previousRemoteSync = cached?.takeIf { snapshot -> snapshot.owner == owner }?.remoteSyncedAt ?: 0L
             val data = WidgetData(owner, profiles, schedules, statuses, now, if (remoteSync) now else previousRemoteSync)
@@ -54,6 +83,7 @@ object WidgetStore {
         GlanceWidgetWorker.ensurePeriodicUpdate(context)
         // The reminder before your next activity follows the schedule saved here.
         com.example.findme.reminders.ActivityReminders.reschedule(context)
+        notifyChanges(context, owner, changes)
         // And the warning when you have not reached an activity that already started.
         runCatching { com.example.findme.reminders.LateReminder.schedule(context) }
         // So does the next attendance check; it only reads this cache.
@@ -61,6 +91,7 @@ object WidgetStore {
     }
 
     suspend fun clear(context: Context) {
+        com.example.findme.util.NoticeHistory.clear(context)
         context.dataStore.edit { it.remove(cacheKey); it.remove(errorKey) }
         WidgetBoundaryAlarm.reschedule(context)
         com.example.findme.reminders.ActivityReminders.cancel(context)

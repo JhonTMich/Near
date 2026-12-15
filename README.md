@@ -11,9 +11,15 @@ Near te ayuda a organizar tu día y estar al tanto de tu gente. Consulta qué ti
 - **Personas.** Conecta mediante un código, consulta los horarios y estados que te comparten, y envía mensajes rápidos como «¿Todo bien?». Cuando ambos comparten su horario, mira sus horas libres en común y propón un plan; si lo acepta, aparece en el horario de los dos. Pide que te avisemos cuando alguien quede libre y agrupa a tu gente, por ejemplo en «Familia».
 - **Perfil.** Elige qué avisos quieres recibir, activa recordatorios para tus actividades (como notificación o como alarma con el sonido que elijas), guarda lugares (con tu ubicación o buscando su dirección) para compartir tu estado al llegar, por ejemplo «En casa», y opcionalmente «En la calle» cuando no estás en ninguno, lleva tu asistencia a clases y turnos, y personaliza el aspecto de la app.
 - **Avisos.** Responde a un mensaje directamente desde la notificación.
-- **Widgets.** Añade **Near · Estado actual** para ver a una persona de un vistazo, o **Near · Tu gente** para ver hasta dos en un widget de 2×2 y abrir la lista completa con un toque.
+- **Widgets.** Usa **Near · Mi día** para consultar tu próxima actividad, salida y alarma, y omitir una alarma con un toque. Añade **Near · Estado actual** para ver a una persona de un vistazo, o **Near · Tu gente** para ver hasta dos en un widget de 2×2 y abrir la lista completa con un toque.
 
 Tú decides con quién compartes tu horario y tu estado. También puedes silenciar avisos o gestionar cada conexión desde **Personas**. Los lugares que guardas para el estado automático se quedan en tu teléfono: solo se comparte su nombre.
+
+## Novedades de 2.0.0
+
+- Programa [alarmas y avisos](docs/notificaciones.md) con hasta tres horas de anticipación. Omite una alarma desde el aviso previo o detenla deslizando su notificación cuando esté sonando.
+- Edita actividades desde Hoy, cambia sus colores, duplica clases y deshaz una eliminación durante los seis segundos siguientes. El horario descuenta los traslados y avisa si falta tiempo para llegar.
+- Elige favoritos y silencia temporalmente a una persona. En Perfil puedes configurar horas de descanso, revisar los avisos recientes y consultar tu [asistencia semanal y por materia](docs/asistencia.md).
 
 ## Registro con acceso limitado
 

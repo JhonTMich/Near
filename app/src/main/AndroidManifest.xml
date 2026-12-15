@@ -80,6 +80,14 @@
                 android:resource="@xml/connection_widget_info" />
         </receiver>
 
+        <receiver android:name=".widget.DayWidgetReceiver"
+            android:exported="true" android:label="Near · Mi día">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/day_widget_info" />
+        </receiver>
+
         <receiver android:name=".widget.PeopleWidgetReceiver"
             android:exported="true" android:label="Near · Tu gente">
             <intent-filter>
@@ -98,7 +106,6 @@
 
         <receiver android:name=".widget.WidgetBoundaryReceiver" android:exported="false" />
         <receiver android:name=".reminders.ReminderReceiver" android:exported="false" />
-        <receiver android:name=".reminders.ReminderSnoozeReceiver" android:exported="false" />
         <service android:name=".reminders.ReminderAlarmService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <activity android:name=".reminders.ReminderAlarmActivity" android:exported="false"

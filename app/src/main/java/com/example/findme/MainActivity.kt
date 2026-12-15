@@ -42,6 +42,7 @@ private const val NOTIFICATION_PROMPT_SEEN = "notification_prompt_seen"
 
 class MainActivity : ComponentActivity() {
     private var confirmationLink by mutableStateOf<ConfirmationLink?>(null)
+    private var scheduleDate: java.time.LocalDate? = null
     private var notificationDestination by mutableStateOf<String?>(null)
     private val appSettings by lazy { AccountSettingsRepository(applicationContext) }
     private val updateViewModel: UpdateViewModel by viewModels()
@@ -144,7 +145,7 @@ class MainActivity : ComponentActivity() {
                         if (accountState.signedIn) {
                             when (notificationDestination) {
                                 NotificationHelper.OPEN_PEOPLE -> accountViewModel.openPeople()
-                                NotificationHelper.OPEN_SCHEDULE -> accountViewModel.openSchedule()
+                                NotificationHelper.OPEN_SCHEDULE -> accountViewModel.openSchedule(scheduleDate)
                             }
                             notificationDestination = null
                         }
@@ -175,6 +176,9 @@ class MainActivity : ComponentActivity() {
         }
         if (intent != null && (intent.action == NotificationHelper.OPEN_PEOPLE ||
                 intent.action == NotificationHelper.OPEN_SCHEDULE)) {
+            scheduleDate = intent.getStringExtra(NotificationHelper.SCHEDULE_DATE)?.let {
+                runCatching { java.time.LocalDate.parse(it) }.getOrNull()
+            }
             notificationDestination = intent.action
             intent.action = null
             return

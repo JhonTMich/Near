@@ -1,11 +1,9 @@
 package com.example.findme.reminders
 
-import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -55,25 +53,28 @@ object ReminderAlarm {
         val startsAt: Long,
         val sound: String?,
         val vibrate: Boolean,
-        val snoozeMinutes: Int
+        val snoozeMinutes: Int,
+        val seconds: Int = 120,
+        val hide: Boolean = false,
+        val token: String = java.util.UUID.randomUUID().toString()
     ) {
         val snoozeUntil: Instant? get() = snoozeUntil(Instant.now(), snoozeMinutes, startsAt)
 
         fun into(intent: Intent): Intent = intent.putExtra(EXTRA_ID, id).putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_BODY, body).putExtra(EXTRA_STARTS_AT, startsAt).putExtra(EXTRA_SOUND, sound)
-            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes)
+            .putExtra(EXTRA_VIBRATE, vibrate).putExtra(EXTRA_SNOOZE, snoozeMinutes).putExtra("token", token).putExtra("seconds", seconds).putExtra("hide", hide)
 
         companion object {
             fun from(intent: Intent?): Ringing? {
                 val id = intent?.getStringExtra(EXTRA_ID) ?: return null
                 return Ringing(id, intent.getStringExtra(EXTRA_TITLE).orEmpty(), intent.getStringExtra(EXTRA_BODY).orEmpty(),
                     intent.getLongExtra(EXTRA_STARTS_AT, 0L), intent.getStringExtra(EXTRA_SOUND),
-                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5))
+                    intent.getBooleanExtra(EXTRA_VIBRATE, true), intent.getIntExtra(EXTRA_SNOOZE, 5), intent.getIntExtra("seconds", 120), intent.getBooleanExtra("hide", false), intent.getStringExtra("token") ?: id)
             }
 
             /** The ring for [id], with the sound, vibration and snooze the person chose. */
             fun of(id: String, title: String, body: String, startsAt: Long, settings: AccountSettings) =
-                Ringing(id, title, body, startsAt, settings.alarmSound, settings.alarmVibrate, settings.alarmSnoozeMinutes)
+                Ringing(id, title, body, startsAt, settings.alarmSound, settings.alarmVibrate, settings.alarmSnoozeMinutes, settings.options.ringSeconds, settings.options.privateAlarms)
         }
     }
 
@@ -89,9 +90,6 @@ object ReminderAlarm {
         return if (later.isBefore(start)) later else start
     }
 
-    /** How long it rings before it stops by itself and leaves a normal reminder instead. */
-    const val TIMEOUT_MILLIS = 2 * 60 * 1000L
-
     internal const val ACTION_RING = "com.example.findme.reminders.RING"
     internal const val ACTION_STOP = "com.example.findme.reminders.STOP"
     internal const val ACTION_SNOOZE = "com.example.findme.reminders.SNOOZE"
@@ -103,7 +101,6 @@ object ReminderAlarm {
     private const val EXTRA_VIBRATE = "alarm_vibrate"
     private const val EXTRA_SNOOZE = "alarm_snooze"
     internal const val NOTIFICATION_ID = 7103
-    private const val SNOOZE_REQUEST = 7102
 
     private val current = MutableStateFlow<Ringing?>(null)
     /** What is ringing now, so the full-screen screen closes when the alarm stops from the notification. */
@@ -125,30 +122,31 @@ object ReminderAlarm {
 
     fun stop(context: Context) {
         if (current.value == null) return
-        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_STOP)) }
+        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_STOP).putExtra("target", current.value?.token)) }
     }
 
     fun snooze(context: Context) {
         if (current.value == null) return
-        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_SNOOZE)) }
-    }
-
-    private fun snoozeIntent(context: Context, ringing: Ringing? = null): PendingIntent {
-        val intent = Intent(context, ReminderSnoozeReceiver::class.java)
-        ringing?.into(intent)
-        return PendingIntent.getBroadcast(context, SNOOZE_REQUEST, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_SNOOZE).putExtra("target", current.value?.token)) }
     }
 
     internal fun scheduleSnooze(context: Context, ringing: Ringing, at: Instant) {
-        val alarms = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        ActivityReminders.scheduleAlarm(context, alarms, at.toEpochMilli(), snoozeIntent(context, ringing), clock = true)
+        val app = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            val data = WidgetStore.data(app) ?: return@launch
+            if (!ringing.id.startsWith("${data.owner}:")) return@launch
+            val repository = AccountSettingsRepository(app)
+            if (!repository.settings(data.owner).first().reminders) return@launch
+            repository.updateOptions(data.owner) { it.copy(snoozes = it.snoozes + (ringing.id to at.toEpochMilli())) }
+            ActivityReminders.reschedule(app)
+            com.example.findme.widget.NearWidgets.updateAll(app)
+        }
     }
 
-    /** Forgets a pending snooze and silences anything ringing, e.g. after signing out or turning reminders off. */
     fun cancel(context: Context) {
-        (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(snoozeIntent(context))
-        stop(context)
+        if (current.value != null) runCatching {
+            context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_STOP).putExtra("all", true))
+        }
     }
 
     /** The chosen sound first, then Android's alarm, ringtone and notification sounds, so it never rings silent. */
@@ -170,6 +168,7 @@ object ReminderAlarm {
 
 /** Plays the alarm and keeps its notification while it rings. */
 class ReminderAlarmService : Service() {
+    private val waiting = ArrayDeque<ReminderAlarm.Ringing>()
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var focus: AudioFocusRequest? = null
@@ -179,8 +178,16 @@ class ReminderAlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val target = intent?.getStringExtra("target")
+        if (target != null && target != ReminderAlarm.ringing.value?.token) {
+            if (ReminderAlarm.ringing.value == null) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
-            ReminderAlarm.ACTION_STOP -> finish(missed = false)
+            ReminderAlarm.ACTION_STOP -> {
+                if (intent.getBooleanExtra("all", false)) waiting.clear()
+                finish(missed = false)
+            }
             ReminderAlarm.ACTION_SNOOZE -> {
                 ReminderAlarm.ringing.value?.let { ringing ->
                     ringing.snoozeUntil?.let { ReminderAlarm.scheduleSnooze(this, ringing, it) }
@@ -190,7 +197,8 @@ class ReminderAlarmService : Service() {
             else -> {
                 val ringing = ReminderAlarm.Ringing.from(intent)
                 if (ringing == null) { finish(missed = false); return START_NOT_STICKY }
-                start(ringing)
+                if (ReminderAlarm.ringing.value == null) start(ringing)
+                else if (ringing.startsAt > 0) waiting.addLast(ringing)
             }
         }
         return START_NOT_STICKY
@@ -208,14 +216,14 @@ class ReminderAlarmService : Service() {
         } catch (_: RuntimeException) {
             // Android refused to keep it in the foreground: leave the plain reminder instead of failing silently.
             ReminderAlarm.setRinging(null)
-            NotificationHelper.show(this, NotificationHelper.Channel.Reminders, "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body)
+            NotificationHelper.show(this, NotificationHelper.Channel.Reminders, "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body, hide = ringing.hide)
             stopSelf()
             return
         }
         play(ringing.sound)
         if (ringing.vibrate) vibrate()
         handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout, ReminderAlarm.TIMEOUT_MILLIS)
+        handler.postDelayed(timeout, ringing.seconds.coerceIn(30, 300) * 1000L)
         // Over the lock screen the full-screen intent opens it; with the phone in use, open it directly if allowed.
         runCatching { startActivity(ReminderAlarmActivity.intent(this)) }
     }
@@ -225,12 +233,14 @@ class ReminderAlarmService : Service() {
         val screen = PendingIntent.getActivity(this, ReminderAlarm.NOTIFICATION_ID, ReminderAlarmActivity.intent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun action(action: String, request: Int) = PendingIntent.getService(this, request,
-            Intent(this, ReminderAlarmService::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            Intent(this, ReminderAlarmService::class.java).setAction(action)
+                .setData(Uri.fromParts("near", ringing.token, null)).putExtra("target", ringing.token), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, NotificationHelper.Channel.Alarms.id)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(ringing.title).setContentText(ringing.body)
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
+            .setVisibility(if (ringing.hide) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC).setOngoing(false).setAutoCancel(false)
             .setContentIntent(screen).setFullScreenIntent(screen, true)
+            .setDeleteIntent(action(ReminderAlarm.ACTION_STOP, 7105))
             .apply { if (ringing.snoozeUntil != null) addAction(R.drawable.ic_notification, "Posponer ${ringing.snoozeMinutes} min", action(ReminderAlarm.ACTION_SNOOZE, 7104)) }
             .addAction(R.drawable.ic_notification, "Detener", action(ReminderAlarm.ACTION_STOP, 7105))
             .near(this, NotificationHelper.Channel.Alarms, stack = false)
@@ -289,7 +299,11 @@ class ReminderAlarmService : Service() {
         silence()
         ReminderAlarm.setRinging(null)
         if (missed && ringing != null) NotificationHelper.show(this, NotificationHelper.Channel.Reminders,
-            "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body)
+            "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body, hide = ringing.hide)
+        if (waiting.isNotEmpty()) {
+            start(waiting.removeFirst())
+            return
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         (getSystemService(NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(ReminderAlarm.NOTIFICATION_ID)
         stopSelf()
@@ -300,27 +314,5 @@ class ReminderAlarmService : Service() {
         silence()
         ReminderAlarm.setRinging(null)
         super.onDestroy()
-    }
-}
-
-/** A snoozed alarm rings again, if reminders are still on, with the sound and vibration chosen now. */
-class ReminderSnoozeReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val ringing = ReminderAlarm.Ringing.from(intent) ?: return
-        val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val app = context.applicationContext
-                val data = WidgetStore.data(app) ?: return@launch
-                val settings = AccountSettingsRepository(app).settings(data.owner).first()
-                // Still an alarm for this kind of activity? A test ring or a removed activity follows any alarm.
-                val kind = data.schedules.firstOrNull { it.id == ringing.id }?.let { com.example.findme.data.local.ReminderKind.of(it) }
-                val alarm = kind?.let { settings.reminderFor(it).let { r -> r.minutes > 0 && r.alarm } } ?: settings.anyAlarm
-                if (!settings.reminders || !alarm) return@launch
-                val fresh = ReminderAlarm.Ringing.of(ringing.id, ringing.title, ringing.body, ringing.startsAt, settings)
-                if (!ReminderAlarm.ring(app, fresh)) NotificationHelper.show(app, NotificationHelper.Channel.Reminders,
-                    "reminder:${ringing.id}".hashCode(), ringing.title, ringing.body)
-            } finally { pending.finish() }
-        }
     }
 }
