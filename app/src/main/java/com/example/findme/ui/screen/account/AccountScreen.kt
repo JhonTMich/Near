@@ -25,6 +25,7 @@ import com.example.findme.data.local.KindReminder
 import com.example.findme.data.local.ReminderKind
 import com.example.findme.data.local.QuickStatus
 import com.example.findme.data.local.DraftSync
+import com.example.findme.data.local.GoogleCalendarEvent
 import com.example.findme.ui.screen.UpdateState
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
@@ -83,6 +84,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.findme.data.model.*
 import com.example.findme.data.repository.StatusRepository
 import com.example.findme.domain.model.Registration
+import com.example.findme.domain.model.ScheduleOccurrence
+import com.example.findme.domain.model.ScheduleWindow
 import com.example.findme.domain.model.Username
 import com.example.findme.domain.model.InvitationCode
 import com.example.findme.domain.model.UserCurrentStatus
@@ -168,6 +171,7 @@ fun AccountContent(state: AccountState, actions: AccountActions,
         NewPasswordPage(state, actions)
         return
     }
+    val calendar = rememberGoogleCalendar(state.profile?.id?.takeIf { state.signedIn })
     var tab by rememberSaveable(state.signedIn) { mutableStateOf("Mi día") }
     LaunchedEffect(state.peopleRevision, state.signedIn) { if (state.peopleRevision > 0 && state.signedIn) tab = "Personas" }
     LaunchedEffect(state.scheduleRevision, state.signedIn) { if (state.scheduleRevision > 0 && state.signedIn) tab = "Horario" }
@@ -265,11 +269,11 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                 }
                 else if (state.profile.needsProfile) CompleteProfile(state, actions)
                 else when (activeTab) {
-                    "Mi día" -> MyDay(state, actions, onOpenSchedule = { tab = "Horario" }, onOpenPerson = { person ->
+                    "Mi día" -> MyDay(state, actions, calendar, onOpenSchedule = { tab = "Horario" }, onOpenPerson = { person ->
                         actions.selectPerson(person)
                         tab = "Personas"
                     })
-                    "Horario" -> ScheduleManager(state, actions)
+                    "Horario" -> ScheduleManager(state, actions, calendar)
                     "Personas" -> People(state, actions)
                     else -> AccountProfilePanel(state, actions, updates, onCheckUpdates, onInstallUpdate)
                 }
@@ -609,9 +613,27 @@ private fun TodayHeading(state: AccountState, now: ZonedDateTime, onOpenPerson: 
     }
 }
 
+private sealed interface AgendaEntry {
+    val window: ScheduleWindow
+
+    data class Near(val occurrence: ScheduleOccurrence) : AgendaEntry {
+        override val window get() = occurrence.window
+    }
+
+    data class Google(val event: GoogleCalendarEvent, override val window: ScheduleWindow) : AgendaEntry
+}
+
+private fun agendaEntries(
+    occurrences: List<ScheduleOccurrence>,
+    events: List<GoogleCalendarEvent>,
+    zone: ZoneId,
+): List<AgendaEntry> =
+    (occurrences.map(AgendaEntry::Near) + events.filterNot { it.allDay }.map { AgendaEntry.Google(it, it.window(zone)) })
+        .sortedBy { it.window.start.toInstant() }
+
 @Composable
-private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: () -> Unit,
-    onOpenPerson: (AccountProfile) -> Unit) {
+private fun MyDay(state: AccountState, actions: AccountActions, calendar: GoogleCalendarConnection,
+    onOpenSchedule: () -> Unit, onOpenPerson: (AccountProfile) -> Unit) {
     var editStatus by rememberSaveable { mutableStateOf(false) }
     val profile = state.profile
     val now = profileClock(profile?.zone() ?: ZoneId.systemDefault())
@@ -620,11 +642,22 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     editToday?.let { original ->
         ScheduleEditor(original, original.dayOfWeek, now.toLocalDate(), now.toLocalDate(), state, actions) { editToday = null }
     }
-    val today = state.schedules.occurrencesOn(now.toLocalDate(), now.zone)
-    val next = today.firstOrNull { it.window.start.isAfter(now) }
-    val withTravel = state.schedules.withTravelOn(now.toLocalDate(), now.zone)
-    val tomorrow = now.toLocalDate().plusDays(1)
+    val date = now.toLocalDate()
+    val tomorrow = date.plusDays(1)
+    val calendarRead = googleCalendarEvents(calendar, date, tomorrow.plusDays(1), now.zone)
+    val events = remember(calendarRead.events, date, now.zone) {
+        calendarRead.events.filter { it.occursOn(date, now.zone) }
+    }
+    val today = state.schedules.occurrencesOn(date, now.zone)
+    val agenda = agendaEntries(today, events, now.zone)
+    val next = agenda.firstOrNull { it.window.start.isAfter(now) }
+    val withTravel = state.schedules.withTravelOn(date, now.zone)
     val morning = state.schedules.occurrencesOn(tomorrow, now.zone).firstOrNull { it.date == tomorrow }
+    val calendarMorning = calendarRead.events.asSequence().filterNot { it.allDay }
+        .filter { it.start.atZone(now.zone).toLocalDate() == tomorrow }
+        .minByOrNull { it.start }
+    val morningStart = listOfNotNull(morning?.window?.start, calendarMorning?.start?.atZone(now.zone)).minOrNull()
+    val morningTitle = if (morningStart == morning?.window?.start) morning?.schedule?.title else calendarMorning?.title
     val leaving = withTravel.firstOrNull { it.schedule.travelMinutes > 0 && it.window.start > now }
     val trip = leaving?.takeIf { it.leaveAt <= now }
     // Only your own scheduled activity can be ended; a shared status is changed with its own buttons.
@@ -681,7 +714,8 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         val remaining = span?.let { java.time.Duration.between(now, it.second).toMinutes().coerceAtLeast(0) }
         val detail = when (current) {
             is UserCurrentStatus.FreeTime -> trip?.let { "${it.schedule.title} empieza a las ${it.window.start.format(hourFormat)}" }
-                ?: withTravel.firstOrNull { it.leaveAt > now }?.let { "Hasta las ${it.leaveAt.format(hourFormat)}" }
+                ?: listOfNotNull(withTravel.firstOrNull { it.leaveAt > now }?.leaveAt, next?.window?.start)
+                    .minOrNull()?.let { "Hasta las ${it.format(hourFormat)}" }
                 ?: "Sin más actividades hoy"
             is UserCurrentStatus.InClass -> listOf(current.currentSchedule.location,
                 "Termina en ${formatDurationMinutes(current.remainingMinutes)}").filter { it.isNotBlank() }.joinToString(" · ")
@@ -738,11 +772,11 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             }
         }
     }
-    if (next == null && morning != null) Panel {
-        Text("Mañana · ${morning.window.start.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
-        Text(morning.schedule.title)
+    if (next == null && morningStart != null && morningTitle != null) Panel {
+        Text("Mañana · ${morningStart.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
+        Text(morningTitle)
     }
-    (leaving ?: morning?.takeIf { next == null && it.schedule.travelMinutes > 0 })?.let { item ->
+    (leaving ?: morning?.takeIf { next == null && morningStart == it.window.start && it.schedule.travelMinutes > 0 })?.let { item ->
         val left = java.time.Duration.between(now, item.leaveAt).seconds
         val whenText = if (left > 0) "Faltan ${compactDuration((left + 59) / 60)} para salir" else "Hora de salir"
         Text("$whenText · ${item.leaveAt.format(hourFormat)} · ${item.schedule.title}", style = MaterialTheme.typography.bodyMedium)
@@ -757,14 +791,18 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             }
         }
     }
-    val pause = state.pauses.covering(profile?.id, now.toLocalDate())
+    val pause = state.pauses.covering(profile?.id, date)
+    val busy = withTravel.map { it.leaveAt to it.window.end } + agenda.filterIsInstance<AgendaEntry.Google>()
+        .filter { it.event.busy && it.window.end > it.window.start }
+        .map { it.window.start to it.window.end }
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Mi día", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        if (pause == null && withTravel.isNotEmpty()) freeWindow(withTravel.map { it.leaveAt to it.window.end }, now)?.let { label ->
+        if (pause == null && busy.isNotEmpty()) freeWindow(busy, now)?.let { label ->
             StateChip(label, FreeInk, FreeSurface, dot = false)
         }
     }
-    if (today.isEmpty()) {
+    if (calendarRead.failed) FormProblem("No pudimos leer Google Calendar.")
+    if (today.isEmpty() && events.isEmpty()) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Image(painterResource(R.drawable.near_mascot_head), null, modifier = Modifier.size(74.dp))
@@ -778,21 +816,29 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         }
     } else {
         pause?.let { StatusPill("${it.title} · horario en pausa", BrandSky) }
-        // «Ahora» goes before the first activity still to start, or after the last one.
-        val nowIndex = today.indexOfFirst { it.window.start.isAfter(now) }.let { if (it < 0) today.size else it }
+        // «Ahora» goes before the first timed entry still to start, or after the last one.
+        val nowIndex = agenda.indexOfFirst { it.window.start.isAfter(now) }.let { if (it < 0) agenda.size else it }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            today.forEachIndexed { index, occurrence ->
+            events.filter { it.allDay }.forEach { GoogleCalendarEventCard(it, date, now.zone) }
+            agenda.forEachIndexed { index, entry ->
                 if (index == nowIndex) NowMarker(now)
-                Box(Modifier.clickable(enabled = !state.busy, onClickLabel = "Editar actividad") {
-                    editToday = state.schedules.find { it.id == occurrence.schedule.id }
-                }) {
-                    ActivityTimelineCard(occurrence.schedule, customColor = activityColors[state.settings.options.colors[occurrence.schedule.id]],
-                    active = status is UserCurrentStatus.InClass && !now.isBefore(occurrence.window.start) &&
-                        now.isBefore(occurrence.window.end) && status.currentSchedule.id == occurrence.schedule.id,
-                    last = index == today.lastIndex, displayDay = now.dayOfWeek.value, compact = true)
+                when (entry) {
+                    is AgendaEntry.Google -> GoogleCalendarEventCard(entry.event, date, now.zone)
+                    is AgendaEntry.Near -> {
+                        val occurrence = entry.occurrence
+                        Box(Modifier.clickable(enabled = !state.busy, onClickLabel = "Editar actividad") {
+                            editToday = state.schedules.find { it.id == occurrence.schedule.id }
+                        }) {
+                            ActivityTimelineCard(occurrence.schedule,
+                                customColor = activityColors[state.settings.options.colors[occurrence.schedule.id]],
+                                active = status is UserCurrentStatus.InClass && !now.isBefore(occurrence.window.start) &&
+                                    now.isBefore(occurrence.window.end) && status.currentSchedule.id == occurrence.schedule.id,
+                                last = index == agenda.lastIndex, displayDay = now.dayOfWeek.value, compact = true)
+                        }
+                    }
                 }
             }
-            if (nowIndex == today.size && now.toLocalDate() == today.last().window.end.toLocalDate()) NowMarker(now)
+            if (nowIndex == agenda.size && agenda.lastOrNull()?.window?.end?.toLocalDate() == date) NowMarker(now)
         }
         TextButton(onClick = onOpenSchedule) { Text("Ver horario") }
     }
@@ -998,11 +1044,11 @@ private val activityColors = mapOf(
 )
 
 @Composable
-private fun ScheduleManager(state: AccountState, actions: AccountActions) {
+private fun ScheduleManager(state: AccountState, actions: AccountActions, calendar: GoogleCalendarConnection) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
+    val today = profileClock(zone).toLocalDate()
     var duplicate by remember { mutableStateOf<com.example.findme.data.local.ScheduleDraft?>(null) }
     duplicate?.let { draft ->
         ScheduleEditor(null, draft.activities.first().dayOfWeek, draft.activities.first().oneOffDate?.let(LocalDate::parse) ?: today,
@@ -1047,8 +1093,23 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     val week = remember(state.schedules, monday, zone) {
         dates.map { state.schedules.occurrencesOn(it, zone) }
     }
+    val calendarRead = googleCalendarEvents(calendar, monday, monday.plusWeeks(1), zone)
+    val calendarWeek = remember(calendarRead.events, monday, zone) {
+        dates.map { date -> calendarRead.events.filter { it.occursOn(date, zone) } }
+    }
     val date = dates[day - 1]
-    PageHeading("", "Horario", "")
+    var showCalendarSettings by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        PageHeading("", "Horario", "", modifier = Modifier.weight(1f))
+        TextButton(onClick = { showCalendarSettings = true }) {
+            Icon(Icons.Default.Event, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Google Calendar")
+        }
+    }
+    if (showCalendarSettings) Sheet({ showCalendarSettings = false }, "Google Calendar") {
+        GoogleCalendarSettings(calendar)
+    }
     ProtectedTimeButton(state, actions)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { weekOffset-- }, enabled = weekOffset > -52) {
@@ -1061,8 +1122,11 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Semana siguiente")
         }
     }
-    WeeklyScheduleHeader(dates, day, onDaySelected = { day = it }, activities = week.map { it.size })
+    WeeklyScheduleHeader(dates, day, onDaySelected = { day = it },
+        activities = week.zip(calendarWeek) { near, google -> near.size + google.size })
+    if (calendarRead.failed) FormProblem("No pudimos leer Google Calendar.")
     val occurrences = week[day - 1]
+    val calendarDay = calendarWeek[day - 1]
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(date.longDate().replaceFirstChar { it.titlecase() }, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
         val busyMinutes = occurrences.sumOf { occurrence ->
@@ -1093,18 +1157,22 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                 color = TextMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (occurrences.isEmpty() && exceptions.isEmpty() && pause == null) {
+    if (occurrences.isEmpty() && calendarDay.isEmpty() && exceptions.isEmpty() && pause == null) {
         EmptyPanel(Icons.Default.EventAvailable, "Espacio para tus planes", "Añade una clase, tu trabajo o una actividad personal.")
     }
     val travels = state.schedules.withTravelOn(date, zone)
     val dayStart = date.atStartOfDay(zone)
     val dayEnd = date.plusDays(1).atStartOfDay(zone)
+    calendarDay.filter { it.allDay }.forEach { GoogleCalendarEventCard(it, date, zone) }
     var occupiedUntil: ZonedDateTime? = null
-    occurrences.forEach { occurrence ->
-        val start = maxOf(dayStart, occurrence.window.start)
-        val end = minOf(dayEnd, occurrence.window.end)
-        val freeUntil = maxOf(dayStart, occurrence.leaveAt)
-        occupiedUntil?.takeIf { it.isBefore(freeUntil) }?.let { gapStart ->
+    agendaEntries(occurrences, calendarDay, zone).forEach { entry ->
+        val start = maxOf(dayStart, entry.window.start)
+        val end = minOf(dayEnd, entry.window.end)
+        val freeUntil = when (entry) {
+            is AgendaEntry.Near -> maxOf(dayStart, entry.occurrence.leaveAt)
+            is AgendaEntry.Google -> start.takeIf { entry.event.busy && end > start }
+        }
+        if (freeUntil != null) occupiedUntil?.takeIf { it.isBefore(freeUntil) }?.let { gapStart ->
             ScheduleTimeRow(gapStart.format(hourFormat)) {
                 Surface(color = FreeSurface, contentColor = FreeInk, shape = RoundedCornerShape(16.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1117,12 +1185,18 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                 }
             }
         }
-        occupiedUntil = maxOf(occupiedUntil ?: end, end)
+        if (freeUntil != null) occupiedUntil = maxOf(occupiedUntil ?: end, end)
+        val timeLabel = if (entry.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)
+        if (entry is AgendaEntry.Google) {
+            ScheduleTimeRow(timeLabel) { GoogleCalendarEventCard(entry.event, date, zone) }
+            return@forEach
+        }
+        val occurrence = (entry as AgendaEntry.Near).occurrence
         val schedule = occurrence.schedule
         val recurring = state.schedules.first { it.id == schedule.id }
         val category = ActivityCategory.fromKey(schedule.category)
         val reprogrammed = recurring.occurrenceExceptions.containsKey(occurrence.originalDate.toString())
-        ScheduleTimeRow(if (occurrence.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)) {
+        ScheduleTimeRow(timeLabel) {
             NearCard(padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 4.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(category.icon, null, Modifier.size(18.dp), tint = activityColors[state.settings.options.colors[schedule.id]] ?: category.accentColor)
