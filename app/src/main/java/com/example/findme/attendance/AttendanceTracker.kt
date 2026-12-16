@@ -16,7 +16,6 @@ import com.example.findme.data.network.renewing
 import com.example.findme.data.repository.AccountRepository
 import com.example.findme.places.AutoPlaces
 import com.example.findme.widget.WidgetStore
-import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.flow.first
 import java.time.Duration
 import java.time.Instant
@@ -95,7 +94,7 @@ class AttendanceUploadWorker(context: Context, params: WorkerParameters) : Corou
         val date = inputData.getString(DATE) ?: return Result.failure()
         val owner = inputData.getString(OWNER)
         return try {
-            val auth = SupabaseClientProvider.client.auth
+            val auth = SupabaseClientProvider.auth
             auth.awaitInitialization()
             // The token is not renewed yet (no network): the mark is still this account's, try again later.
             if (auth.renewing) return if (runAttemptCount < 5) Result.retry() else Result.failure()

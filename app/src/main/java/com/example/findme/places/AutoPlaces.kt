@@ -27,7 +27,6 @@ import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
-import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -218,7 +217,7 @@ object AutoPlaces {
 
     /** Re-register the signed-in account's saved places after Android replaces the package or reboots. */
     suspend fun restore(context: Context) {
-        val auth = SupabaseClientProvider.client.auth
+        val auth = SupabaseClientProvider.auth
         auth.awaitInitialization()
         val owner = auth.accountId() ?: return
         register(context, owner)
@@ -367,7 +366,7 @@ object AutoPlaces {
      * and often no network (the phone switching between Wi-Fi and mobile data), lost it for good.
      */
     internal suspend fun handle(context: Context, entering: Boolean, placeIds: List<String>) {
-        val auth = SupabaseClientProvider.client.auth
+        val auth = SupabaseClientProvider.auth
         auth.awaitInitialization()
         val owner = auth.accountId() ?: return
         val places = places(context, owner)
@@ -384,7 +383,7 @@ object AutoPlaces {
 
     /** Shares the place that matches where the phone is now. Throws when the network fails, to retry. */
     internal suspend fun sync(context: Context, owner: String) = syncMutex.withLock {
-        val auth = SupabaseClientProvider.client.auth
+        val auth = SupabaseClientProvider.auth
         auth.awaitInitialization()
         // Not renewed yet: throw so PlaceStatusWorker retries instead of dropping the place.
         check(!auth.renewing) { "La sesión aún no se renovó" }
@@ -411,7 +410,7 @@ object AutoPlaces {
      * transition arrived yet.
      */
     suspend fun reconcile(context: Context, locate: Boolean = false) {
-        val auth = SupabaseClientProvider.client.auth
+        val auth = SupabaseClientProvider.auth
         auth.awaitInitialization()
         val owner = auth.accountId() ?: return
         if (!refreshInside(context, owner, locate)) return

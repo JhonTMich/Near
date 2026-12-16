@@ -1,8 +1,8 @@
 package com.example.findme.data.repository
 
 import com.example.findme.data.model.*
+import com.example.findme.data.network.NearSupabase
 import com.example.findme.data.network.SupabaseClientProvider
-import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.Json
@@ -19,13 +19,16 @@ import com.example.findme.domain.model.Username
 import com.example.findme.domain.model.InvitationCode
 
 /** The new account model is isolated from the legacy family-code tables. */
-class AccountRepository {
-    private val client get() = SupabaseClientProvider.client
-    val auth get() = client.auth
+class AccountRepository internal constructor(private val backend: NearSupabase) {
+    constructor() : this(SupabaseClientProvider.backend)
+
+    private val client get() = backend.client
+    val auth get() = backend.auth
     fun userId(): String = requireNotNull(auth.currentUserOrNull()?.id) { "Inicia sesión para continuar." }
 
     suspend fun signIn(username: String, password: String) {
-        auth.importSession(UsernameLogin.signIn(username, password))
+        val session = UsernameLogin.signIn(username, password)
+        backend.sessions.withAuth { importSession(session) }
     }
 
     /** Re-checks the current password with a fresh login before setting the new one. */
@@ -36,17 +39,23 @@ class AccountRepository {
             if (wrong.message == "Usuario o contraseña incorrectos.") throw IllegalArgumentException("La contraseña actual no es correcta.")
             throw wrong
         }
-        require(session.user?.id == null || session.user?.id == userId()) { "La sesión cambió. Vuelve a intentarlo." }
-        auth.importSession(session)
-        auth.updateUser { password = new }
+        backend.sessions.withAuth {
+            require(session.user?.id == null || session.user?.id == userId()) { "La sesión cambió. Vuelve a intentarlo." }
+            importSession(session)
+            updateUser { password = new }
+        }
     }
 
     suspend fun deleteAccount(password: String) {
-        val token = requireNotNull(auth.currentAccessTokenOrNull()) { "Inicia sesión para continuar." }
-        AccountDeletion.delete(token, password)
-        // The server already revoked the account; only forget the local session.
-        auth.clearSession()
+        backend.sessions.withFreshSession { session ->
+            val token = requireNotNull(session?.accessToken) { "Inicia sesión para continuar." }
+            AccountDeletion.delete(token, password)
+            // The server already revoked the account; only forget the local session.
+            clearSession()
+        }
     }
+
+    suspend fun signOut() = backend.sessions.withAuth { signOut() }
 
     suspend fun ensureProfile(): AccountProfile {
         val id = userId()
@@ -565,7 +574,7 @@ class AccountRepository {
     }
 
     suspend fun exchangeRecoveryCode(code: String) {
-        try { auth.exchangeCodeForSession(code) }
+        try { backend.sessions.withAuth { exchangeCodeForSession(code) } }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
             throw IllegalArgumentException("El enlace ya se usó, venció o se pidió desde otro teléfono. Solicita uno nuevo desde este teléfono.")
@@ -574,6 +583,9 @@ class AccountRepository {
 
     suspend fun setPassword(password: String) {
         require(password.length in 8..128) { "La contraseña debe tener entre 8 y 128 caracteres." }
-        auth.updateUser { this.password = password }
+        backend.sessions.withFreshSession { session ->
+            requireNotNull(session) { "Inicia sesión para continuar." }
+            updateUser { this.password = password }
+        }
     }
 }
