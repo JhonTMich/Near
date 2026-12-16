@@ -16,7 +16,6 @@ import com.example.findme.domain.model.occurrencesOn
 import com.example.findme.util.NotificationHelper
 import com.example.findme.widget.GlanceWidgetWorker
 import com.example.findme.widget.WidgetStore
-import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,7 +80,7 @@ class EndEarlyReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             val ended = try {
                 withTimeoutOrNull(9_000) {
-                    val auth = SupabaseClientProvider.client.auth
+                    val auth = SupabaseClientProvider.auth
                     auth.awaitInitialization()
                     if (auth.currentUserOrNull()?.id != owner) return@withTimeoutOrNull false
                     val (occurrence, now) = EndEarlyPrompt.current(app, owner, scheduleId, date) ?: return@withTimeoutOrNull false
