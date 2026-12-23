@@ -423,6 +423,17 @@ class AccountRepository internal constructor(private val backend: NearSupabase) 
         val clean = name.trim()
         require(clean.length in 1..40) { "El nombre del grupo debe tener entre 1 y 40 caracteres." }
         require(members.size <= 20) { "Un grupo puede tener hasta 20 personas." }
+        // One request and one transaction on the server, so a failure never leaves the group half saved.
+        try {
+            return client.postgrest.rpc("save_person_group", buildJsonObject {
+                put("group_id", id)
+                put("group_name", clean)
+                put("member_ids", kotlinx.serialization.json.JsonArray(members.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            }).decodeAs<PersonGroup>()
+        } catch (error: io.github.jan.supabase.postgrest.exception.PostgrestRestException) {
+            // PGRST202: a server that does not have the function yet. Save in steps, as before.
+            if (error.code != "PGRST202") throw error
+        }
         val group = if (id == null) client.postgrest["person_groups"].insert(buildJsonObject {
             put("id", UUID.randomUUID().toString()); put("owner_id", userId()); put("name", clean)
         }) { select() }.decodeSingle<PersonGroup>()
