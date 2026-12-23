@@ -115,8 +115,11 @@ const val EMAIL_RESEND_SECONDS = 60
 private const val SAVE_FAILED = "No se pudieron guardar los datos. Inténtalo de nuevo."
 private const val LOAD_FAILED = "No se pudieron cargar tus datos. Inténtalo de nuevo en unos minutos."
 
-class AccountViewModel(application: Application) : AndroidViewModel(application), AccountActions {
-    private val repository = AccountRepository()
+class AccountViewModel internal constructor(
+    application: Application,
+    private val repository: AccountRepository,
+) : AndroidViewModel(application), AccountActions {
+    constructor(application: Application) : this(application, AccountRepository())
     private val preferences = AccountSettingsRepository(application)
     private val snapshotMutex = Mutex()
     private val scheduleSync = ScheduleSyncGuard()
@@ -214,21 +217,40 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
 
     /** [failure] is shown for unexpected server errors; reads must not claim that something failed to save. */
     private fun perform(quiet: Boolean = false, failure: String = SAVE_FAILED, action: suspend () -> Unit) {
-        if (_state.value.busy) {
+        // What the person asked for waits for a refresh in progress instead of being dropped; only one
+        // action waits at a time, so a second tap does not pile up behind the first.
+        val waitsForRefresh = _state.value.busy && refreshing && !quiet && !actionWaiting
+        if (_state.value.busy && !waitsForRefresh) {
             // Say why nothing happened instead of dropping the tap silently. A refresh is simply skipped.
             if (!quiet) _state.update { it.copy(notice = "Espera a que termine la operación en curso e inténtalo de nuevo.") }
             return
         }
-        _state.update { it.copy(busy = true, error = null, notice = null, savedScheduleDraftId = null) }
+        if (waitsForRefresh) actionWaiting = true
+        else {
+            refreshing = quiet
+            _state.update { it.copy(busy = true, error = null, notice = null, savedScheduleDraftId = null) }
+        }
         viewModelScope.launch {
+            if (waitsForRefresh) {
+                try { operations.lock() } catch (cancelled: CancellationException) { actionWaiting = false; throw cancelled }
+                actionWaiting = false
+                refreshing = false
+                _state.update { it.copy(busy = true, error = null, notice = null, savedScheduleDraftId = null) }
+            } else {
+                operations.lock()
+                _state.update { it.copy(busy = true) }
+            }
             try { action() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: IllegalArgumentException) {
-                _state.update { it.copy(error = error.message ?: "Revisa los datos ingresados.") }
+                // A bare require() carries Kotlin's own English text, which says nothing to the person.
+                _state.update { it.copy(error = error.message?.takeUnless { it == "Failed requirement." } ?: "Revisa los datos ingresados.") }
             }
             catch (error: io.github.jan.supabase.postgrest.exception.PostgrestRestException) {
                 val message = when (error.code) {
-                    "23505" -> "Ese nombre de usuario ya está ocupado. Elige otro."
+                    // The same code comes from every unique rule; only the username one is about the username.
+                    "23505" -> if (error.message.orEmpty().contains("username", ignoreCase = true)) "Ese nombre de usuario ya está ocupado. Elige otro."
+                        else "Ese dato ya existe. Actualiza la pantalla e inténtalo de nuevo."
                     "23P01" -> "Este horario coincide con otra actividad. Actualiza tu horario y elige otra hora."
                     "FM001" -> "Llegaste al máximo permitido. Elimina elementos que ya no uses e inténtalo de nuevo."
                     "FM002" -> "Demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo."
@@ -247,8 +269,40 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             catch (error: Exception) {
                 android.util.Log.w("AccountViewModel", "Account operation failed", error)
                 _state.update { it.copy(error = "No se pudo completar la operación. Comprueba tu conexión, tus datos y la configuración de cuentas del servidor.") }
-            } finally { _state.update { it.copy(busy = false, initializing = false) } }
+            } finally {
+                refreshing = false
+                _state.update { it.copy(busy = false, initializing = false) }
+                operations.unlock()
+            }
         }
+    }
+
+    /** One account operation at a time; an action the person asked for during a refresh waits here for it. */
+    private val operations = kotlinx.coroutines.sync.Mutex()
+    private var refreshing = false
+    private var actionWaiting = false
+
+    /**
+     * A deletion still inside its undo window is confirmed when the screen goes away: the timer that
+     * would have done it dies with this ViewModel, and the activity would silently stay.
+     */
+    override fun onCleared() {
+        val current = _state.value
+        val owner = current.profile?.id
+        val pending = current.deleting.keys.mapNotNull { id -> current.schedules.find { it.id == id } }
+        if (owner != null && pending.isNotEmpty()) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+                for (row in pending) {
+                    try {
+                        if (repository.userId() != owner) break
+                        if (row.sourceId != null) repository.deleteFollowedActivity(row.id) else repository.deleteSchedule(row.id)
+                    } catch (error: Exception) {
+                        android.util.Log.w("AccountViewModel", "Pending deletion not confirmed (${error.javaClass.simpleName})")
+                    }
+                }
+            }
+        }
+        super.onCleared()
     }
 
     override fun requestPasswordReset(email: String) = perform {
@@ -669,7 +723,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         // While the session still exists, so the server accepts removing this device.
         com.example.findme.push.PushTokens.unregister()
         forgetAutoPlaces()
-        repository.auth.signOut()
+        repository.signOut()
         PendingPasswordRecovery.clear(getApplication())
         _state.value = AccountState(initializing = false,
             recoveryEmailSent = _state.value.recoveryEmailSent, confirmationSentAt = _state.value.confirmationSentAt)
@@ -1225,10 +1279,18 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
             .filterNot { it.connectionId == preference.connectionId } + preference) }
         refreshAfterSave("Preferencias guardadas.")
     }
-    override fun markSignalRead(id: String) = perform(quiet = true) {
-        repository.markSignalRead(id)
-        val now = Instant.now().toString()
-        _state.update { old -> old.copy(signals = old.signals.map { if (it.id == id && it.readAt == null) it.copy(readAt = now) else it }) }
+    /** Outside [perform]: a refresh in progress must not swallow the tap, and it needs no busy state. */
+    override fun markSignalRead(id: String) {
+        viewModelScope.launch {
+            try {
+                repository.markSignalRead(id)
+                val now = Instant.now().toString()
+                _state.update { old -> old.copy(signals = old.signals.map { if (it.id == id && it.readAt == null) it.copy(readAt = now) else it }) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                android.util.Log.w("AccountViewModel", "Message not marked as read (${error.javaClass.simpleName})")
+            }
+        }
     }
     override fun deleteSignal(id: String) = perform {
         repository.deleteSignal(id)

@@ -55,34 +55,44 @@ fun StatusPill(text: String, color: Color = MaterialTheme.colorScheme.primary, p
 fun ActivityTimelineCard(schedule: ScheduleDto, active: Boolean, last: Boolean = false, displayDay: Int = schedule.dayOfWeek,
     compact: Boolean = false, customColor: androidx.compose.ui.graphics.Color? = null) {
     val category = ActivityCategory.fromKey(schedule.category, schedule.title)
-    val accent = customColor ?: category.accentColor
+    // The category paints the icon of every activity and the whole card of the one in progress.
+    val fill = customColor ?: category.fillColor
+    val ink = if (customColor != null) inkOn(customColor) else category.onFillColor
+    val body = if (active) ink else TextPrimary
+    val detail = if (active) ink else TextSecondary
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.width(48.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (schedule.continuesOn(displayDay)) "Desde ayer" else schedule.startTime.take(5),
-                Modifier.padding(top = 14.dp), style = MonoLabel, color = if (active) accent else TextSecondary,
+                Modifier.padding(top = 16.dp), style = MonoLabel, color = if (active) TextPrimary else TextSecondary,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            if (!last) Box(Modifier.padding(top = 8.dp, bottom = 2.dp).width(1.dp).weight(1f).background(CardBorder))
+            if (!last) Box(Modifier.padding(top = 8.dp, bottom = 2.dp).width(2.dp).weight(1f).background(CardBorder, CircleShape))
         }
-        NearCard(Modifier.weight(1f).padding(bottom = 4.dp),
-            border = if (active) accent.copy(alpha = .7f) else CardBorder,
-            padding = PaddingValues(horizontal = 16.dp, vertical = if (compact) 14.dp else 16.dp), spacing = 6.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(category.icon, null, tint = accent, modifier = Modifier.size(15.dp))
-                Eyebrow(category.label, Modifier.weight(1f), color = accent)
-                if (active) StatusPill("En curso", StatusGreenText, pulse = true)
-                else if (schedule.location.isNotBlank()) MonoTag(schedule.location, Modifier.widthIn(max = 150.dp))
-            }
-            Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
-            if (active && schedule.location.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.LocationOn, null, tint = TextMuted, modifier = Modifier.size(14.dp))
-                Text(schedule.location, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Schedule, null, tint = TextSecondary, modifier = Modifier.size(14.dp))
-                val nextDay = if (schedule.endsNextDay && !schedule.continuesOn(displayDay)) " del día siguiente" else ""
-                Text(listOf("Hasta ${formatScheduleTime(schedule.endTime)}$nextDay", schedule.modality).filter { it.isNotBlank() }
-                    .joinToString(" · "), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        Surface(Modifier.weight(1f).padding(bottom = 4.dp), shape = RoundedCornerShape(22.dp),
+            color = if (active) fill else CardBg, contentColor = body,
+            border = if (active) null else BorderStroke(1.dp, CardBorder),
+            shadowElevation = if (IsLightTheme && !active) 6.dp else 0.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (compact) 12.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledIcon(category.icon, if (active) ink else fill, if (active) fill else ink)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Eyebrow(category.label, Modifier.weight(1f), color = detail)
+                        if (active) Surface(color = ink, contentColor = fill, shape = RoundedCornerShape(10.dp)) {
+                            Text("En curso", Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = body)
+                    val nextDay = if (schedule.endsNextDay && !schedule.continuesOn(displayDay)) " del día siguiente" else ""
+                    Text(listOf("Hasta ${formatScheduleTime(schedule.endTime)}$nextDay", schedule.modality).filter { it.isNotBlank() }
+                        .joinToString(" · "), color = detail, style = MaterialTheme.typography.bodySmall)
+                    if (schedule.location.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, null, tint = detail, modifier = Modifier.size(14.dp))
+                        Text(schedule.location, style = MaterialTheme.typography.bodySmall, color = detail,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }

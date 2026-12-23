@@ -28,7 +28,7 @@ private val accessibleDate = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Loc
  */
 @Composable
 fun WeeklyScheduleHeader(dates: List<LocalDate>, selectedDayOfWeek: Int, activities: List<Int> = emptyList(),
-    onDaySelected: (Int) -> Unit) {
+    marks: List<List<androidx.compose.ui.graphics.Color>> = emptyList(), onDaySelected: (Int) -> Unit) {
     NearCard(shape = RoundedCornerShape(22.dp), padding = PaddingValues(5.dp), spacing = 0.dp) {
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             dates.forEachIndexed { index, date ->
@@ -51,9 +51,13 @@ fun WeeklyScheduleHeader(dates: List<LocalDate>, selectedDayOfWeek: Int, activit
                         Text(weekDayLetters[index], style = MaterialTheme.typography.labelSmall,
                             color = if (selected) ink else TextSecondary)
                         Text(date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Row(Modifier.height(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            repeat(count.coerceAtMost(3)) {
-                                Box(Modifier.size(4.dp).background(if (selected) ink else TextSecondary, CircleShape))
+                        // One mark per activity, in its colour when the screen gives one; plain dots otherwise.
+                        val colours = marks.getOrElse(index) { emptyList() }
+                        Row(Modifier.height(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            repeat(count.coerceAtMost(3)) { mark ->
+                                val colour = colours.getOrNull(mark)
+                                if (colour == null) Box(Modifier.size(4.dp).background(if (selected) ink else TextSecondary, CircleShape))
+                                else Box(Modifier.size(width = 8.dp, height = 5.dp).background(if (selected) ink else colour, CircleShape))
                             }
                         }
                     }

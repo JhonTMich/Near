@@ -53,8 +53,8 @@ android {
         firebaseResources.forEach { (name, value) -> resValue("string", name, value) }
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 10918919
-        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "2.0.0"
+        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 10928919
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "2.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotEmpty().toString())
@@ -128,6 +128,7 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.ktor.client.mock)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

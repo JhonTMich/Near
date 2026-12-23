@@ -25,11 +25,13 @@ import com.example.findme.data.local.KindReminder
 import com.example.findme.data.local.ReminderKind
 import com.example.findme.data.local.QuickStatus
 import com.example.findme.data.local.DraftSync
+import com.example.findme.data.local.GoogleCalendarEvent
 import com.example.findme.ui.screen.UpdateState
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
@@ -83,6 +85,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.findme.data.model.*
 import com.example.findme.data.repository.StatusRepository
 import com.example.findme.domain.model.Registration
+import com.example.findme.domain.model.ScheduleOccurrence
+import com.example.findme.domain.model.ScheduleWindow
 import com.example.findme.domain.model.Username
 import com.example.findme.domain.model.InvitationCode
 import com.example.findme.domain.model.UserCurrentStatus
@@ -105,6 +109,7 @@ import com.example.findme.domain.model.covering
 import com.example.findme.domain.model.range
 import com.example.findme.domain.model.validatePause
 import com.example.findme.domain.model.validateOneOffDate
+import com.example.findme.domain.model.validateScheduleRange
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import com.example.findme.domain.model.timeRangeLabel
@@ -168,6 +173,7 @@ fun AccountContent(state: AccountState, actions: AccountActions,
         NewPasswordPage(state, actions)
         return
     }
+    val calendar = rememberGoogleCalendar(state.profile?.id?.takeIf { state.signedIn })
     var tab by rememberSaveable(state.signedIn) { mutableStateOf("Mi día") }
     LaunchedEffect(state.peopleRevision, state.signedIn) { if (state.peopleRevision > 0 && state.signedIn) tab = "Personas" }
     LaunchedEffect(state.scheduleRevision, state.signedIn) { if (state.scheduleRevision > 0 && state.signedIn) tab = "Horario" }
@@ -192,38 +198,61 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                 }
             }
             state.deleting.forEach { (id, title) ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Se eliminará $title", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { actions.undoDelete(id) }) { Text("Deshacer") }
+                Surface(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp), shape = RoundedCornerShape(18.dp),
+                    color = FillRose, contentColor = OnFillRose) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.DeleteForever, null, Modifier.size(18.dp))
+                        Text("Se eliminará $title", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge)
+                        TextButton(onClick = { actions.undoDelete(id) }, colors = ButtonDefaults.textButtonColors(contentColor = OnFillRose)) {
+                            Text("Deshacer", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
             val activeAlarm by ReminderAlarm.ringing.collectAsStateWithLifecycle()
             activeAlarm?.let { alarm ->
                 val context = LocalContext.current
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Button(onClick = { ReminderAlarm.stop(context) }) { Text("Detener alarma") }
+                Surface(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp), shape = RoundedCornerShape(22.dp),
+                    color = FillPeach, contentColor = OnFillPeach) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.Alarm, null, Modifier.size(20.dp))
+                        Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall)
+                        InkButton("Detener alarma", OnFillPeach, FillPeach) { ReminderAlarm.stop(context) }
+                    }
                 }
             }
             if (state.signedIn) HorizontalDivider(color = CardBorder)
         }
     }, bottomBar = {
         if (state.signedIn && state.profile?.needsProfile == false) {
-            Column(Modifier.fillMaxWidth().background(BarBg).navigationBarsPadding()) {
-                HorizontalDivider(color = CardBorder)
-                NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp,
-                    windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.heightIn(min = 68.dp)) {
-                    listOf(Triple("Mi día", "Hoy", Icons.Default.Today), Triple("Horario", "Horario", Icons.Default.CalendarMonth),
-                        Triple("Personas", "Personas", Icons.Default.PeopleOutline), Triple("Cuenta", "Perfil", Icons.Default.PersonOutline)).forEach { (id, title, icon) ->
-                        NavigationBarItem(selected = tab == id, onClick = { tab = id },
-                            modifier = Modifier.testTag("near-tab-$title"),
-                            icon = { Icon(icon, null, Modifier.size(21.dp)) },
-                            label = { Text(title, maxLines = 1, style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (tab == id) FontWeight.Bold else FontWeight.Medium) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = AccentContainer,
-                                unselectedIconColor = TextSecondary, unselectedTextColor = TextSecondary))
+            // A floating pill: the open section is a filled capsule with its name beside the icon.
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), color = BarBg,
+                    border = BorderStroke(1.dp, CardBorder), shadowElevation = if (IsLightTheme) 8.dp else 0.dp) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(Triple("Mi día", "Hoy", Icons.Default.Today), Triple("Horario", "Horario", Icons.Default.CalendarMonth),
+                            Triple("Personas", "Personas", Icons.Default.PeopleOutline), Triple("Cuenta", "Perfil", Icons.Default.PersonOutline)).forEach { (id, title, icon) ->
+                            val selected = tab == id
+                            Surface(selected = selected, onClick = { tab = id },
+                                modifier = Modifier.testTag("near-tab-$title").weight(if (selected) 1.9f else 1f).height(54.dp),
+                                shape = RoundedCornerShape(24.dp), color = if (selected) FillViolet else Color.Transparent,
+                                contentColor = if (selected) OnFillViolet else TextSecondary) {
+                                if (selected) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                                    Icon(icon, null, Modifier.size(20.dp))
+                                    Text(title, maxLines = 1, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                } else Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                                    Icon(icon, null, Modifier.size(20.dp))
+                                    Text(title, maxLines = 1, style = MaterialTheme.typography.labelSmall, letterSpacing = 0.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -265,11 +294,11 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                 }
                 else if (state.profile.needsProfile) CompleteProfile(state, actions)
                 else when (activeTab) {
-                    "Mi día" -> MyDay(state, actions, onOpenSchedule = { tab = "Horario" }, onOpenPerson = { person ->
+                    "Mi día" -> MyDay(state, actions, calendar, onOpenSchedule = { tab = "Horario" }, onOpenPerson = { person ->
                         actions.selectPerson(person)
                         tab = "Personas"
                     })
-                    "Horario" -> ScheduleManager(state, actions)
+                    "Horario" -> ScheduleManager(state, actions, calendar)
                     "Personas" -> People(state, actions)
                     else -> AccountProfilePanel(state, actions, updates, onCheckUpdates, onInstallUpdate)
                 }
@@ -356,7 +385,7 @@ private fun PageHeading(eyebrow: String, title: String, subtitle: String, traili
         if (eyebrow.isNotBlank()) Eyebrow(eyebrow, color = MaterialTheme.colorScheme.primary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).testTag("near-heading-$title").semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.headlineLarge)
             trailing?.let { Text(it, color = TextSecondary, style = MonoLabel) }
         }
         if (subtitle.isNotBlank()) Text(subtitle, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
@@ -371,9 +400,9 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun SectionHeading(icon: ImageVector, title: String, subtitle: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconBubble(icon)
+        FilledIcon(icon, FillViolet, OnFillViolet)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             subtitle?.let { Text(it, color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
         }
     }
@@ -505,20 +534,24 @@ private fun LoginStage(viewport: Dp, content: @Composable ColumnScope.() -> Unit
     // above the panel (the panel covers the 28dp bottom padding itself). Only taller forms, such as
     // registration, then need to scroll.
     val panelMin = (viewport - 8.dp - 116.dp).coerceAtLeast(0.dp)
-    // Bleed past the screen's 20dp side and 28dp bottom padding so the panel reaches both edges and the bottom.
+    // Bleed past the screen's 20dp side and top padding and its 28dp bottom padding, so the violet stage
+    // starts right under the top bar and the panel reaches both edges and the bottom.
     Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
         val side = 20.dp.roundToPx()
+        val top = 20.dp.roundToPx()
         val bottom = 28.dp.roundToPx()
         val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * side, maxWidth = constraints.maxWidth + 2 * side))
-        layout(constraints.maxWidth, placeable.height - bottom) { placeable.place(-side, 0) }
+        layout(constraints.maxWidth, (placeable.height - bottom - top).coerceAtLeast(0)) { placeable.place(-side, -top) }
     }) {
+        // The stage the mascot stands on: a violet block the panel rises over.
+        Box(Modifier.fillMaxWidth().height(190.dp).background(FillViolet, RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)))
         Image(painterResource(R.drawable.near_mascot_head), null,
-            Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(176.dp, 128.dp))
-        Column(Modifier.padding(top = 116.dp).fillMaxWidth().heightIn(min = panelMin)
+            Modifier.align(Alignment.TopCenter).padding(top = 28.dp).size(176.dp, 128.dp))
+        Column(Modifier.padding(top = 136.dp).fillMaxWidth().heightIn(min = panelMin)
             .background(LoginPanel, LedgeShape).padding(start = 24.dp, end = 24.dp, top = 48.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         Image(painterResource(R.drawable.near_mascot_paws), null,
-            Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(176.dp, 128.dp))
+            Modifier.align(Alignment.TopCenter).padding(top = 28.dp).size(176.dp, 128.dp))
     }
 }
 
@@ -593,25 +626,34 @@ private fun TodayHeading(state: AccountState, now: ZonedDateTime, onOpenPerson: 
         PageHeading("", "Hoy", date)
         return
     }
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth >= 320.dp && fontScale <= 1.25f) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PageHeading("", "Hoy", date, modifier = Modifier.weight(1f))
-                TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.weight(1.15f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PageHeading("", "Hoy", date)
-                TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.fillMaxWidth())
-            }
-        }
+    // The people go under the title across the whole width, one tile each.
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PageHeading("", "Hoy", date)
+        TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.fillMaxWidth())
     }
 }
 
+private sealed interface AgendaEntry {
+    val window: ScheduleWindow
+
+    data class Near(val occurrence: ScheduleOccurrence) : AgendaEntry {
+        override val window get() = occurrence.window
+    }
+
+    data class Google(val event: GoogleCalendarEvent, override val window: ScheduleWindow) : AgendaEntry
+}
+
+private fun agendaEntries(
+    occurrences: List<ScheduleOccurrence>,
+    events: List<GoogleCalendarEvent>,
+    zone: ZoneId,
+): List<AgendaEntry> =
+    (occurrences.map(AgendaEntry::Near) + events.filterNot { it.allDay }.map { AgendaEntry.Google(it, it.window(zone)) })
+        .sortedBy { it.window.start.toInstant() }
+
 @Composable
-private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: () -> Unit,
-    onOpenPerson: (AccountProfile) -> Unit) {
+private fun MyDay(state: AccountState, actions: AccountActions, calendar: GoogleCalendarConnection,
+    onOpenSchedule: () -> Unit, onOpenPerson: (AccountProfile) -> Unit) {
     var editStatus by rememberSaveable { mutableStateOf(false) }
     val profile = state.profile
     val now = profileClock(profile?.zone() ?: ZoneId.systemDefault())
@@ -620,11 +662,22 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     editToday?.let { original ->
         ScheduleEditor(original, original.dayOfWeek, now.toLocalDate(), now.toLocalDate(), state, actions) { editToday = null }
     }
-    val today = state.schedules.occurrencesOn(now.toLocalDate(), now.zone)
-    val next = today.firstOrNull { it.window.start.isAfter(now) }
-    val withTravel = state.schedules.withTravelOn(now.toLocalDate(), now.zone)
-    val tomorrow = now.toLocalDate().plusDays(1)
+    val date = now.toLocalDate()
+    val tomorrow = date.plusDays(1)
+    val calendarRead = googleCalendarEvents(calendar, date, tomorrow.plusDays(1), now.zone)
+    val events = remember(calendarRead.events, date, now.zone) {
+        calendarRead.events.filter { it.occursOn(date, now.zone) }
+    }
+    val today = state.schedules.occurrencesOn(date, now.zone)
+    val agenda = agendaEntries(today, events, now.zone)
+    val next = agenda.firstOrNull { it.window.start.isAfter(now) }
+    val withTravel = state.schedules.withTravelOn(date, now.zone)
     val morning = state.schedules.occurrencesOn(tomorrow, now.zone).firstOrNull { it.date == tomorrow }
+    val calendarMorning = calendarRead.events.asSequence().filterNot { it.allDay }
+        .filter { it.start.atZone(now.zone).toLocalDate() == tomorrow }
+        .minByOrNull { it.start }
+    val morningStart = listOfNotNull(morning?.window?.start, calendarMorning?.start?.atZone(now.zone)).minOrNull()
+    val morningTitle = if (morningStart == morning?.window?.start) morning?.schedule?.title else calendarMorning?.title
     val leaving = withTravel.firstOrNull { it.schedule.travelMinutes > 0 && it.window.start > now }
     val trip = leaving?.takeIf { it.leaveAt <= now }
     // Only your own scheduled activity can be ended; a shared status is changed with its own buttons.
@@ -640,20 +693,27 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     }
     val skipped = state.settings.options.skipped
     val first = upcoming.firstOrNull { it.key !in skipped }
-    if (first != null || upcoming.isNotEmpty()) Panel {
+    if (first != null || upcoming.isNotEmpty()) FilledCard(FillPeach, OnFillPeach, spacing = 6.dp) {
         first?.let { item ->
             val whenText = item.remindAt.format(DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
             val left = java.time.Duration.between(now, item.remindAt).seconds
-            Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
-            Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}")
-            FlowRow {
-                TextButton(onClick = { actions.updateOptions { it.skip(item, true) } }) { Text("Omitir una vez") }
-                TextButton(onClick = { reminderTarget = item.schedule }) { Text("Editar avisos") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledIcon(Icons.Default.Alarm, OnFillPeach, FillPeach)
+                Column(Modifier.weight(1f)) {
+                    Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
+                    Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InkButton("Omitir una vez", OnFillPeach, FillPeach) { actions.updateOptions { it.skip(item, true) } }
+                TextButton(onClick = { reminderTarget = item.schedule }, modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = OnFillPeach)) { Text("Editar avisos", fontWeight = FontWeight.Bold) }
             }
         }
         upcoming.filter { it.key in skipped }.forEach { item ->
-            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
-                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } },
+                colors = ButtonDefaults.textButtonColors(contentColor = OnFillPeach)) {
+                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -665,7 +725,7 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             is UserCurrentStatus.Error -> "Estado no disponible"
             is UserCurrentStatus.Loading -> "Consultando actividad…"
         }
-        // The span of what is shown now, for the bar under the title: the activity, or the shared status
+        // The span of what is shown now, for the ring beside the title: the activity, or the shared status
         // from the moment it was shared until it ends.
         val span: Pair<ZonedDateTime, ZonedDateTime>? = when (current) {
             is UserCurrentStatus.InClass -> today.firstOrNull { it.schedule.id == current.currentSchedule.id &&
@@ -681,7 +741,8 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         val remaining = span?.let { java.time.Duration.between(now, it.second).toMinutes().coerceAtLeast(0) }
         val detail = when (current) {
             is UserCurrentStatus.FreeTime -> trip?.let { "${it.schedule.title} empieza a las ${it.window.start.format(hourFormat)}" }
-                ?: withTravel.firstOrNull { it.leaveAt > now }?.let { "Hasta las ${it.leaveAt.format(hourFormat)}" }
+                ?: listOfNotNull(withTravel.firstOrNull { it.leaveAt > now }?.leaveAt, next?.window?.start)
+                    .minOrNull()?.let { "Hasta las ${it.format(hourFormat)}" }
                 ?: "Sin más actividades hoy"
             is UserCurrentStatus.InClass -> listOf(current.currentSchedule.location,
                 "Termina en ${formatDurationMinutes(current.remainingMinutes)}").filter { it.isNotBlank() }.joinToString(" · ")
@@ -693,60 +754,93 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             is UserCurrentStatus.Error -> current.message
             is UserCurrentStatus.Loading -> ""
         }.let { text -> listOfNotNull(current.place, text.takeIf { it.isNotBlank() }).joinToString(" · ") }
-        HeroPanel {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Eyebrow("Estado actual")
-                    Text(title, style = MaterialTheme.typography.headlineMedium)
-                    if (detail.isNotBlank()) Text(detail, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        // The card takes the colour of what is going on: the activity's category, mint while free and
+        // violet for a status the person shared.
+        val chosen = (current as? UserCurrentStatus.InClass)?.let { activityColors[state.settings.options.colors[it.currentSchedule.id]] }
+        val fill = when (current) {
+            is UserCurrentStatus.InClass -> chosen ?: ActivityCategory.fromKey(current.currentSchedule.category, current.currentSchedule.title).fillColor
+            is UserCurrentStatus.FreeTime -> FillMint
+            is UserCurrentStatus.Override -> FillViolet
+            else -> CardBg
+        }
+        val ink = when (current) {
+            is UserCurrentStatus.InClass -> chosen?.let(::inkOn)
+                ?: ActivityCategory.fromKey(current.currentSchedule.category, current.currentSchedule.title).onFillColor
+            is UserCurrentStatus.FreeTime -> OnFillMint
+            is UserCurrentStatus.Override -> OnFillViolet
+            else -> TextPrimary
+        }
+        HeroStage {
+            FilledCard(fill, ink, shape = RoundedCornerShape(30.dp), padding = PaddingValues(22.dp), spacing = 16.dp) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Eyebrow("Estado actual", color = ink)
+                        Text(title, style = MaterialTheme.typography.headlineMedium)
+                        if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (span != null && remaining != null) {
+                        val total = java.time.Duration.between(span.first, span.second).toMillis().toFloat()
+                        val progress = (java.time.Duration.between(span.first, now).toMillis() / total).coerceIn(0f, 1f)
+                        CountdownRing(progress, remaining, ink)
+                    } else StatusOrb(statusIcon(current), ink, fill)
                 }
-                StatusOrb(statusIcon(current))
-            }
-            span?.let { (start, end) ->
-                val total = java.time.Duration.between(start, end).toMillis().toFloat()
-                val progress = (java.time.Duration.between(start, now).toMillis() / total).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp),
-                        color = MaterialTheme.colorScheme.primary, trackColor = TextPrimary.copy(alpha = .12f), gapSize = 0.dp,
-                        drawStopIndicator = {})
+                span?.let { (start, end) ->
                     Row {
-                        Text(start.format(hourFormat), Modifier.weight(1f), style = MonoLabel, color = TextSecondary)
-                        Text(end.format(hourFormat), style = MonoLabel, color = TextSecondary)
+                        Text(start.format(hourFormat), Modifier.weight(1f), style = MonoLabel)
+                        Text(end.format(hourFormat), style = MonoLabel)
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InkButton(if (current is UserCurrentStatus.Override) "Cambiar mi estado" else "Compartir mi estado", ink, fill,
+                        enabled = !state.busy, icon = Icons.AutoMirrored.Filled.Send) { editStatus = true }
+                    if (current is UserCurrentStatus.Override) OutlinedButton(onClick = actions::clearStatus, enabled = !state.busy,
+                        modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp), border = BorderStroke(2.dp, ink),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ink)) {
+                        Text("Volver al horario", fontWeight = FontWeight.Bold)
+                    }
+                    inProgress?.let {
+                        OutlinedButton(onClick = { confirmEnd = true }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(18.dp), border = BorderStroke(2.dp, ink),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ink)) {
+                            Icon(Icons.Default.StopCircle, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Terminar ahora")
+                        }
                     }
                 }
             }
-            Button(onClick = { editStatus = true }, enabled = !state.busy, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)) {
-                Text(if (current is UserCurrentStatus.Override) "Cambiar mi estado" else "Compartir mi estado", fontWeight = FontWeight.Bold)
-            }
-            if (current is UserCurrentStatus.Override) TextButton(onClick = actions::clearStatus, enabled = !state.busy) {
-                Text("Volver al horario", fontWeight = FontWeight.Bold)
-            }
-            inProgress?.let { occurrence ->
-                OutlinedButton(onClick = { confirmEnd = true }, enabled = !state.busy) {
-                    Icon(Icons.Default.StopCircle, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Terminar ahora")
-                }
-                if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false }, shape = RoundedCornerShape(28.dp), containerColor = CardBg,
-                    title = { Text("¿Terminó ${occurrence.schedule.title}?") },
-                    text = { Text("Solo cambia la de hoy: termina a las ${now.format(hourFormat)} y tu gente te verá libre. " +
-                        "Puedes restaurarla desde «Solo esta fecha».", color = TextSecondary) },
-                    confirmButton = { Button(onClick = {
-                        confirmEnd = false
-                        actions.endActivityNow(occurrence.schedule.id, occurrence.originalDate.toString())
-                    }) { Text("Terminar") } },
-                    dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Cancelar") } })
+        }
+        inProgress?.let { occurrence ->
+            if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false }, shape = RoundedCornerShape(28.dp), containerColor = CardBg,
+                title = { Text("¿Terminó ${occurrence.schedule.title}?") },
+                text = { Text("Solo cambia la de hoy: termina a las ${now.format(hourFormat)} y tu gente te verá libre. " +
+                    "Puedes restaurarla desde «Solo esta fecha».", color = TextSecondary) },
+                confirmButton = { Button(onClick = {
+                    confirmEnd = false
+                    actions.endActivityNow(occurrence.schedule.id, occurrence.originalDate.toString())
+                }) { Text("Terminar") } },
+                dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Cancelar") } })
+        }
+    }
+    if (next == null && morningStart != null && morningTitle != null) Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledIcon(Icons.Default.WbSunny, FillViolet, OnFillViolet)
+            Column(Modifier.weight(1f)) {
+                Text("Mañana · ${morningStart.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
+                Text(morningTitle, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
-    if (next == null && morning != null) Panel {
-        Text("Mañana · ${morning.window.start.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
-        Text(morning.schedule.title)
-    }
-    (leaving ?: morning?.takeIf { next == null && it.schedule.travelMinutes > 0 })?.let { item ->
+    (leaving ?: morning?.takeIf { next == null && morningStart == it.window.start && it.schedule.travelMinutes > 0 })?.let { item ->
         val left = java.time.Duration.between(now, item.leaveAt).seconds
         val whenText = if (left > 0) "Faltan ${compactDuration((left + 59) / 60)} para salir" else "Hora de salir"
-        Text("$whenText · ${item.leaveAt.format(hourFormat)} · ${item.schedule.title}", style = MaterialTheme.typography.bodyMedium)
-        if (item.insufficientTravel(withTravel)) FormProblem("El traslado coincide con otra actividad.")
+        FilledCard(FillMint, OnFillMint, padding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), spacing = 8.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledIcon(Icons.AutoMirrored.Filled.ArrowForward, OnFillMint, FillMint)
+                Text("$whenText · ${item.leaveAt.format(hourFormat)} · ${item.schedule.title}", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall)
+            }
+            if (item.insufficientTravel(withTravel)) FormProblem("El traslado coincide con otra actividad.")
+        }
     }
     if (state.settings.quickStatuses.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -757,14 +851,18 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             }
         }
     }
-    val pause = state.pauses.covering(profile?.id, now.toLocalDate())
+    val pause = state.pauses.covering(profile?.id, date)
+    val busy = withTravel.map { it.leaveAt to it.window.end } + agenda.filterIsInstance<AgendaEntry.Google>()
+        .filter { it.event.busy && it.window.end > it.window.start }
+        .map { it.window.start to it.window.end }
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Mi día", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        if (pause == null && withTravel.isNotEmpty()) freeWindow(withTravel.map { it.leaveAt to it.window.end }, now)?.let { label ->
+        if (pause == null && busy.isNotEmpty()) freeWindow(busy, now)?.let { label ->
             StateChip(label, FreeInk, FreeSurface, dot = false)
         }
     }
-    if (today.isEmpty()) {
+    if (calendarRead.failed) FormProblem("No pudimos leer Google Calendar.")
+    if (today.isEmpty() && events.isEmpty()) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Image(painterResource(R.drawable.near_mascot_head), null, modifier = Modifier.size(74.dp))
@@ -778,45 +876,66 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
         }
     } else {
         pause?.let { StatusPill("${it.title} · horario en pausa", BrandSky) }
-        // «Ahora» goes before the first activity still to start, or after the last one.
-        val nowIndex = today.indexOfFirst { it.window.start.isAfter(now) }.let { if (it < 0) today.size else it }
+        // «Ahora» goes before the first timed entry still to start, or after the last one.
+        val nowIndex = agenda.indexOfFirst { it.window.start.isAfter(now) }.let { if (it < 0) agenda.size else it }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            today.forEachIndexed { index, occurrence ->
+            events.filter { it.allDay }.forEach { GoogleCalendarEventCard(it, date, now.zone) }
+            agenda.forEachIndexed { index, entry ->
                 if (index == nowIndex) NowMarker(now)
-                Box(Modifier.clickable(enabled = !state.busy, onClickLabel = "Editar actividad") {
-                    editToday = state.schedules.find { it.id == occurrence.schedule.id }
-                }) {
-                    ActivityTimelineCard(occurrence.schedule, customColor = activityColors[state.settings.options.colors[occurrence.schedule.id]],
-                    active = status is UserCurrentStatus.InClass && !now.isBefore(occurrence.window.start) &&
-                        now.isBefore(occurrence.window.end) && status.currentSchedule.id == occurrence.schedule.id,
-                    last = index == today.lastIndex, displayDay = now.dayOfWeek.value, compact = true)
+                when (entry) {
+                    is AgendaEntry.Google -> GoogleCalendarEventCard(entry.event, date, now.zone)
+                    is AgendaEntry.Near -> {
+                        val occurrence = entry.occurrence
+                        Box(Modifier.clickable(enabled = !state.busy, onClickLabel = "Editar actividad") {
+                            editToday = state.schedules.find { it.id == occurrence.schedule.id }
+                        }) {
+                            ActivityTimelineCard(occurrence.schedule,
+                                customColor = activityColors[state.settings.options.colors[occurrence.schedule.id]],
+                                active = status is UserCurrentStatus.InClass && !now.isBefore(occurrence.window.start) &&
+                                    now.isBefore(occurrence.window.end) && status.currentSchedule.id == occurrence.schedule.id,
+                                last = index == agenda.lastIndex, displayDay = now.dayOfWeek.value, compact = true)
+                        }
+                    }
                 }
             }
-            if (nowIndex == today.size && now.toLocalDate() == today.last().window.end.toLocalDate()) NowMarker(now)
+            if (nowIndex == agenda.size && agenda.lastOrNull()?.window?.end?.toLocalDate() == date) NowMarker(now)
         }
         TextButton(onClick = onOpenSchedule) { Text("Ver horario") }
     }
     if (editStatus) StatusEditor(state, actions, status as? UserCurrentStatus.Override) { editStatus = false }
 }
 
-/** The lit card at the top of Hoy and of a contact: a violet gradient with its own border. */
+/** The mascot peeks over the card of the current status: its head shows above the card's top edge. */
 @Composable
-private fun HeroPanel(content: @Composable ColumnScope.() -> Unit) {
-    NearCard(shape = RoundedCornerShape(24.dp), color = HeroGradient.last(), border = HeroBorder, padding = PaddingValues(0.dp)) {
-        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(HeroGradient)).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+private fun HeroStage(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth()) {
+        Image(painterResource(R.drawable.near_mascot_head), null,
+            Modifier.align(Alignment.TopEnd).padding(end = 20.dp).size(110.dp, 80.dp))
+        Box(Modifier.padding(top = 62.dp)) { content() }
     }
 }
 
-/** The icon of the current status inside two rings. */
+/** The time left of what is going on, in minutes or hours, inside a ring that fills as it passes. */
 @Composable
-private fun StatusOrb(icon: ImageVector) {
-    val primary = MaterialTheme.colorScheme.primary
-    Box(Modifier.size(64.dp).border(1.5.dp, primary.copy(alpha = .45f), CircleShape).padding(7.dp)
-        .background(primary.copy(alpha = .18f), CircleShape), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(34.dp).background(primary.copy(alpha = .9f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onPrimary)
+private fun CountdownRing(progress: Float, remainingMinutes: Long, ink: Color) {
+    val label = if (remainingMinutes >= 60) "${remainingMinutes / 60} h ${remainingMinutes % 60} min restantes" else "$remainingMinutes min restantes"
+    Box(Modifier.size(88.dp).semantics(mergeDescendants = true) { contentDescription = label }, contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(), color = ink,
+            strokeWidth = 9.dp, trackColor = ink.copy(alpha = .22f), gapSize = 0.dp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (remainingMinutes >= 60) "${remainingMinutes / 60}h${(remainingMinutes % 60).toString().padStart(2, '0')}" else remainingMinutes.toString(),
+                style = DisplayFigure, fontSize = if (remainingMinutes >= 60) 20.sp else 26.sp, lineHeight = 28.sp, color = ink)
+            if (remainingMinutes < 60) Text("min", style = MaterialTheme.typography.labelSmall, color = ink)
         }
+    }
+}
+
+/** The icon of the current status inside a ring, in the ink of its card. */
+@Composable
+private fun StatusOrb(icon: ImageVector, ink: Color, fill: Color) {
+    Box(Modifier.size(72.dp).border(2.dp, ink.copy(alpha = .35f), CircleShape).padding(8.dp)
+        .background(ink, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(26.dp), tint = fill)
     }
 }
 
@@ -887,7 +1006,7 @@ private fun DayStrip(schedules: List<ScheduleDto>, zone: ZoneId) {
                 taken -> BusyInk
                 else -> free
             }
-            Box(Modifier.weight(1f).height(4.dp).background(color, CircleShape))
+            Box(Modifier.weight(1f).height(8.dp).background(color, CircleShape))
         }
     }
 }
@@ -953,9 +1072,9 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
 }
 
 @Composable
-private fun ProtectedTimeButton(state: AccountState, actions: AccountActions) {
+private fun ProtectedTimeButton(state: AccountState, actions: AccountActions, modifier: Modifier = Modifier) {
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("Tiempo libre protegido") }
+    ToolTile(Icons.Default.Shield, "Tiempo libre protegido", FillPeach, OnFillPeach, modifier = modifier) { open = true }
     if (!open) return
 
     val draftId = rememberSaveable { UUID.randomUUID().toString() }
@@ -998,11 +1117,11 @@ private val activityColors = mapOf(
 )
 
 @Composable
-private fun ScheduleManager(state: AccountState, actions: AccountActions) {
+private fun ScheduleManager(state: AccountState, actions: AccountActions, calendar: GoogleCalendarConnection) {
     var editing by remember { mutableStateOf<ScheduleDto?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     val zone = state.profile?.zone() ?: ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
+    val today = profileClock(zone).toLocalDate()
     var duplicate by remember { mutableStateOf<com.example.findme.data.local.ScheduleDraft?>(null) }
     duplicate?.let { draft ->
         ScheduleEditor(null, draft.activities.first().dayOfWeek, draft.activities.first().oneOffDate?.let(LocalDate::parse) ?: today,
@@ -1047,9 +1166,23 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
     val week = remember(state.schedules, monday, zone) {
         dates.map { state.schedules.occurrencesOn(it, zone) }
     }
+    val calendarRead = googleCalendarEvents(calendar, monday, monday.plusWeeks(1), zone)
+    val calendarWeek = remember(calendarRead.events, monday, zone) {
+        dates.map { date -> calendarRead.events.filter { it.occursOn(date, zone) } }
+    }
     val date = dates[day - 1]
-    PageHeading("", "Horario", "")
-    ProtectedTimeButton(state, actions)
+    var showCalendarSettings by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        PageHeading("", "Horario", "", modifier = Modifier.weight(1f))
+        TextButton(onClick = { showCalendarSettings = true }) {
+            Icon(Icons.Default.Event, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Google Calendar")
+        }
+    }
+    if (showCalendarSettings) Sheet({ showCalendarSettings = false }, "Google Calendar") {
+        GoogleCalendarSettings(calendar)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { weekOffset-- }, enabled = weekOffset > -52) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Semana anterior")
@@ -1061,8 +1194,20 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Semana siguiente")
         }
     }
-    WeeklyScheduleHeader(dates, day, onDaySelected = { day = it }, activities = week.map { it.size })
+    // Under each day, one mark per activity in the colour of its category.
+    val light = IsLightTheme
+    val marks = week.map { occurrencesOfDay ->
+        occurrencesOfDay.take(3).map { occurrence ->
+            val category = ActivityCategory.fromKey(occurrence.schedule.category, occurrence.schedule.title)
+            activityColors[state.settings.options.colors[occurrence.schedule.id]]
+                ?: if (light) category.accentColor else category.fillColor
+        }
+    }
+    WeeklyScheduleHeader(dates, day, onDaySelected = { day = it },
+        activities = week.zip(calendarWeek) { near, google -> near.size + google.size }, marks = marks)
+    if (calendarRead.failed) FormProblem("No pudimos leer Google Calendar.")
     val occurrences = week[day - 1]
+    val calendarDay = calendarWeek[day - 1]
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(date.longDate().replaceFirstChar { it.titlecase() }, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
         val busyMinutes = occurrences.sumOf { occurrence ->
@@ -1093,18 +1238,22 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                 color = TextMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (occurrences.isEmpty() && exceptions.isEmpty() && pause == null) {
+    if (occurrences.isEmpty() && calendarDay.isEmpty() && exceptions.isEmpty() && pause == null) {
         EmptyPanel(Icons.Default.EventAvailable, "Espacio para tus planes", "Añade una clase, tu trabajo o una actividad personal.")
     }
     val travels = state.schedules.withTravelOn(date, zone)
     val dayStart = date.atStartOfDay(zone)
     val dayEnd = date.plusDays(1).atStartOfDay(zone)
+    calendarDay.filter { it.allDay }.forEach { GoogleCalendarEventCard(it, date, zone) }
     var occupiedUntil: ZonedDateTime? = null
-    occurrences.forEach { occurrence ->
-        val start = maxOf(dayStart, occurrence.window.start)
-        val end = minOf(dayEnd, occurrence.window.end)
-        val freeUntil = maxOf(dayStart, occurrence.leaveAt)
-        occupiedUntil?.takeIf { it.isBefore(freeUntil) }?.let { gapStart ->
+    agendaEntries(occurrences, calendarDay, zone).forEach { entry ->
+        val start = maxOf(dayStart, entry.window.start)
+        val end = minOf(dayEnd, entry.window.end)
+        val freeUntil = when (entry) {
+            is AgendaEntry.Near -> maxOf(dayStart, entry.occurrence.leaveAt)
+            is AgendaEntry.Google -> start.takeIf { entry.event.busy && end > start }
+        }
+        if (freeUntil != null) occupiedUntil?.takeIf { it.isBefore(freeUntil) }?.let { gapStart ->
             ScheduleTimeRow(gapStart.format(hourFormat)) {
                 Surface(color = FreeSurface, contentColor = FreeInk, shape = RoundedCornerShape(16.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1117,32 +1266,42 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                 }
             }
         }
-        occupiedUntil = maxOf(occupiedUntil ?: end, end)
+        if (freeUntil != null) occupiedUntil = maxOf(occupiedUntil ?: end, end)
+        val timeLabel = if (entry.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)
+        if (entry is AgendaEntry.Google) {
+            ScheduleTimeRow(timeLabel) { GoogleCalendarEventCard(entry.event, date, zone) }
+            return@forEach
+        }
+        val occurrence = (entry as AgendaEntry.Near).occurrence
         val schedule = occurrence.schedule
         val recurring = state.schedules.first { it.id == schedule.id }
         val category = ActivityCategory.fromKey(schedule.category)
         val reprogrammed = recurring.occurrenceExceptions.containsKey(occurrence.originalDate.toString())
-        ScheduleTimeRow(if (occurrence.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)) {
-            NearCard(padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 4.dp) {
+        ScheduleTimeRow(timeLabel) {
+            // The whole card takes the colour of the category, or the one the person chose for it.
+            val chosen = activityColors[state.settings.options.colors[schedule.id]]
+            val fill = chosen ?: category.fillColor
+            val ink = chosen?.let(::inkOn) ?: category.onFillColor
+            FilledCard(fill, ink, shape = RoundedCornerShape(24.dp),
+                padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 6.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(category.icon, null, Modifier.size(18.dp), tint = activityColors[state.settings.options.colors[schedule.id]] ?: category.accentColor)
+                        FilledIcon(category.icon, ink, fill, size = 34.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(schedule.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                             if (schedule.travelMinutes > 0) {
                                 if (occurrence.insufficientTravel(travels)) Text("Tiempo de traslado insuficiente",
-                                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                                 Text("Salir a las " + occurrence.window.start.minusMinutes(schedule.travelMinutes.toLong()).format(hourFormat),
-                                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    style = MaterialTheme.typography.bodySmall)
                             }
                             schedule.sourceOwnerId?.let { sourceOwner ->
                                 val sourceName = state.profiles.firstOrNull { it.id == sourceOwner }?.displayName
                                 Text(
                                     if (sourceName == null) "Horario sincronizado" else "Horario de $sourceName",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                                 if (schedule.followedCustomized) {
-                                    Text("Con ajustes personales", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Con ajustes personales", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -1188,11 +1347,15 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                         }
                     }
                     Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(schedule.timeRangeLabel(day), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Surface(color = ink, contentColor = fill, shape = RoundedCornerShape(9.dp)) {
+                            Text(schedule.timeRangeLabel(day), Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MonoLabel)
+                        }
                         val activityDetails = listOf(category.label, schedule.modality, schedule.location)
                             .filter { it.isNotBlank() }.joinToString(" · ")
-                        Text(activityDetails, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        if (reprogrammed || schedule.isOneOff) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(activityDetails, style = MaterialTheme.typography.bodyMedium)
+                        if (reprogrammed || schedule.isOneOff || schedule.hasRange) FlowRow(Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (schedule.hasRange) StateChip(schedule.rangeLabel(), FreeInk, FreeSurface, dot = false)
                             if (reprogrammed) StateChip("Reprogramada", FreeInk, FreeSurface, dot = false)
                             if (schedule.isOneOff) StateChip("Solo el ${occurrence.originalDate.longDate()}", FreeInk, FreeSurface, dot = false)
                         }
@@ -1246,8 +1409,16 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
             }
         }
     }
-    SchedulePausesPanel(state, today, onAdd = { pausing = true }, onDelete = { pendingPauseDelete = it })
-    CalendarImportPanel(state, actions, zone, today)
+    // What else can be done with the schedule, side by side.
+    var importProblem by remember { mutableStateOf<String?>(null) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ToolTile(Icons.Default.BeachAccess, "Pausar mi horario", FillMint, OnFillMint, enabled = !state.busy,
+            modifier = Modifier.weight(1f)) { pausing = true }
+        CalendarImportPanel(state, actions, zone, today, Modifier.weight(1f)) { importProblem = it }
+        ProtectedTimeButton(state, actions, Modifier.weight(1f))
+    }
+    importProblem?.let { FormProblem(it) }
+    SchedulePausesPanel(state, today, onDelete = { pendingPauseDelete = it })
     oneOff?.let { (id, original) ->
         state.schedules.find { it.id == id }?.let { schedule ->
             ScheduleOccurrenceEditor(schedule, original, today, state, actions) { oneOff = null }
@@ -1288,6 +1459,18 @@ private fun LocalDate.longDate(): String =
     format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es")))
 
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es"))
+
+/** «Del 2 ene al 30 ene», «Desde el 2 ene», «Hasta el 30 ene». */
+private fun ScheduleDto.rangeLabel(): String {
+    val from = startsOn?.let { runCatching { LocalDate.parse(it).format(shortDate) }.getOrNull() }
+    val until = endsOn?.let { runCatching { LocalDate.parse(it).format(shortDate) }.getOrNull() }
+    return when {
+        from != null && until != null -> "Del $from al $until"
+        from != null -> "Desde el $from"
+        until != null -> "Hasta el $until"
+        else -> ""
+    }
+}
 private fun SchedulePause.endLabel(): String = range()?.second?.format(shortDate) ?: endDate
 private fun SchedulePause.rangeLabel(): String = range()?.let { (start, end) ->
     if (start == end) start.format(shortDate) else "${start.format(shortDate)} al ${end.format(shortDate)}"
@@ -1295,11 +1478,11 @@ private fun SchedulePause.rangeLabel(): String = range()?.let { (start, end) ->
 
 /** Opens a calendar file (.ics) and lets the person choose what to add before anything is saved. */
 @Composable
-private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zone: ZoneId, today: LocalDate) {
+private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zone: ZoneId, today: LocalDate,
+    modifier: Modifier = Modifier, onProblem: (String?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<com.example.findme.domain.model.IcsResult?>(null) }
-    var failed by remember { mutableStateOf<String?>(null) }
     val open = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -1320,20 +1503,14 @@ private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zo
                     }
                 }.getOrNull()
             }
-            if (text == null) { failed = "No se pudo leer el archivo. Elige un calendario .ics de menos de 1 MB."; return@launch }
+            if (text == null) { onProblem("No se pudo leer el archivo. Elige un calendario .ics de menos de 1 MB."); return@launch }
             val parsed = com.example.findme.domain.model.IcsImport.parse(text, zone, today)
-            if (parsed.candidates.isEmpty()) failed = "El archivo no tiene eventos con hora que Near pueda añadir."
-            else { failed = null; result = parsed }
+            if (parsed.candidates.isEmpty()) onProblem("El archivo no tiene eventos con hora que Near pueda añadir.")
+            else { onProblem(null); result = parsed }
         }
     }
-    Panel {
-        SectionHeading(Icons.Default.UploadFile, "Importar un calendario",
-            "Desde un archivo .ics de Google Calendar, Outlook o el portal de tu universidad.")
-        failed?.let { FormProblem(it) }
-        OutlinedButton(onClick = { open.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/octet-stream", "text/plain")) },
-            enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.UploadFile, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Elegir archivo .ics")
-        }
+    ToolTile(Icons.Default.UploadFile, "Importar un calendario .ics", FillViolet, OnFillViolet, enabled = !state.busy, modifier = modifier) {
+        open.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/octet-stream", "text/plain"))
     }
     result?.let { parsed -> CalendarImportSheet(parsed, state, actions) { result = null } }
 }
@@ -1380,22 +1557,22 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
     }
 }
 
-/** Upcoming pauses, with the way to add one. Past pauses are not shown. */
+/** The pauses still to come; a new one is added from the tile above. Past pauses are not shown. */
 @Composable
-private fun SchedulePausesPanel(state: AccountState, today: LocalDate, onAdd: () -> Unit, onDelete: (SchedulePause) -> Unit) {
+private fun SchedulePausesPanel(state: AccountState, today: LocalDate, onDelete: (SchedulePause) -> Unit) {
     val upcoming = state.pauses.filter { it.userId == state.profile?.id && it.range()?.second?.isBefore(today) == false }
         .sortedBy { it.startDate }
+    if (upcoming.isEmpty()) return
     NearCard(padding = PaddingValues(0.dp), spacing = 0.dp) {
-        Row(Modifier.fillMaxWidth().clickable(enabled = !state.busy, onClickLabel = "Pausar mi horario", onClick = onAdd)
-            .padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconBubble(Icons.Default.BeachAccess)
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledIcon(Icons.Default.BeachAccess, FillMint, OnFillMint)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Pausas del horario", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text("Vacaciones, feriados o semanas sin clases.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Pausar mi horario", tint = TextSecondary)
         }
-        if (upcoming.isNotEmpty()) Column(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
           HorizontalDivider(color = CardBorder, modifier = Modifier.padding(end = 8.dp, bottom = 4.dp))
           upcoming.forEach { pause ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1569,6 +1746,10 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
     var travelMinutes by rememberSaveable { mutableIntStateOf(initial?.travelMinutes ?: 0) }
     var recurrence by rememberSaveable { mutableIntStateOf(initial?.cycleWeek ?: 0) }
+    // The dates a weekly activity runs between; null leaves that end open.
+    var startsOn by rememberSaveable { mutableStateOf(initial?.startsOn) }
+    var endsOn by rememberSaveable { mutableStateOf(initial?.endsOn) }
+    var pickingRange by rememberSaveable { mutableStateOf<String?>(null) }
     val activityTravel = if (modality == "presencial" && existing?.sourceId == null) travelMinutes else 0
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
@@ -1580,10 +1761,12 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         val id = editingId ?: UUID.nameUUIDFromBytes("$draftId:$day".toByteArray(Charsets.UTF_8)).toString()
         ScheduleDto(id = id, dayOfWeek = day, startTime = start.trim(), endTime = end.trim(),
             title = title.trim(), location = location.trim(), category = category, modality = modality,
-            endsNextDay = endsNextDay, travelMinutes = activityTravel, cycleWeek = recurrence)
+            endsNextDay = endsNextDay, travelMinutes = activityTravel, cycleWeek = recurrence,
+            startsOn = startsOn, endsOn = endsOn)
     }
     // Problems are only reported after a save attempt, so editing never flashes errors mid-way.
-    val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
+    val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día."
+        else validateScheduleRange(startsOn, endsOn))
         ?: validateSchedule(activities.first().dayOfWeek, start, end, title, endsNextDay)
     val owner = state.profile
     val planConflict = if (invalid == null && owner != null) {
@@ -1592,7 +1775,7 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
-    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) {
+    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence, startsOn, endsOn) {
         mutableStateOf(false)
     }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
@@ -1611,6 +1794,25 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         if (!once && existing?.sourceId == null) {
             ScheduleChoice("Repetición", (0..2).toList(), recurrence, { recurrence = it }) {
                 when (it) { 1 -> "Solo semanas A"; 2 -> "Solo semanas B"; else -> "Cada semana" }
+            }
+            // For something that only lasts a while: a course in January, a summer shift.
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SelectField("Desde", startsOn?.let { LocalDate.parse(it).format(shortDate) } ?: "Siempre",
+                    onClick = { pickingRange = "from" }, modifier = Modifier.weight(1f),
+                    expanded = pickingRange == "from", trailing = Icons.Default.Event)
+                SelectField("Hasta", endsOn?.let { LocalDate.parse(it).format(shortDate) } ?: "Sin fecha de fin",
+                    onClick = { pickingRange = "until" }, modifier = Modifier.weight(1f),
+                    expanded = pickingRange == "until", trailing = Icons.Default.Event)
+            }
+            if (startsOn != null || endsOn != null) TextButton(onClick = { startsOn = null; endsOn = null }, enabled = !state.busy) {
+                Text("Quitar fechas: repetir siempre")
+            }
+        }
+        pickingRange?.let { which ->
+            val chosen = (if (which == "from") startsOn else endsOn)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            SingleDatePicker(chosen ?: today, today.minusDays(366), today.plusDays(1096), dismiss = { pickingRange = null }) { picked ->
+                if (which == "from") startsOn = picked.toString() else endsOn = picked.toString()
+                pickingRange = null
             }
         }
         if (pickingDate) SingleDatePicker(onceDate, today, today.plusDays(366), dismiss = { pickingDate = false }) {
@@ -1881,6 +2083,37 @@ private fun People(state: AccountState, actions: AccountActions) {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Solicitud de horario de ${controls.nameOf(requester)}") }
     }
+    // What people wrote comes first: it is the one thing here that expires.
+    if (state.signals.isNotEmpty()) Panel {
+        SectionHeading(Icons.Default.MarkChatUnread, "Te han escrito", "Mensajes recientes · Últimas 24 horas")
+        state.signals.forEach { signal ->
+            ReceivedSignalItem(signal, state.profiles.find { it.id == signal.senderId }?.let(controls::nameOf) ?: "Persona conectada",
+                state.busy, actions)
+        }
+    }
+    // Who can be reached right now, before the whole list.
+    val freeNow = if (selectedGroup == null) people.filter { person ->
+        key(person.id) {
+            state.incomingVisibility[person.id]?.sharesSchedule == true && contactStatus(person, state,
+                state.othersSchedules.filter { it.userId == person.id },
+                state.othersStatuses.filter { it.userId == person.id }) is UserCurrentStatus.FreeTime
+        }
+    } else emptyList()
+    if (freeNow.isNotEmpty()) FilledCard(FillMint, OnFillMint, spacing = 12.dp) {
+        val names = freeNow.map(controls::nameOf)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Eyebrow("Libres ahora", color = OnFillMint)
+                Text(when (names.size) {
+                    1 -> "${names[0]} está libre"
+                    2 -> "${names[0]} y ${names[1]} están libres"
+                    else -> "${names[0]}, ${names[1]} y ${names.size - 2} más"
+                }, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            ProfileAvatar(names[0], Modifier.size(48.dp), fill = OnFillMint, ink = FillMint)
+        }
+        InkButton("Ver a ${names[0]}", OnFillMint, FillMint, enabled = !state.busy) { actions.selectPerson(freeNow[0]) }
+    }
     if (state.connections.isEmpty()) {
         EmptyPanel(Icons.Default.PeopleOutline, "Lo cotidiano se comparte", "Conecta con una persona para ver sus estados y horarios. Tú decides con quién.")
     } else {
@@ -1892,8 +2125,9 @@ private fun People(state: AccountState, actions: AccountActions) {
             ChoiceChip("Grupo", false, onClick = { editingGroup = null; groupEditor = true }, enabled = !state.busy,
                 leading = { Icon(Icons.Default.GroupAdd, null, Modifier.size(18.dp)) })
         }
-        if (selectedGroup == null) NearCard(padding = PaddingValues(0.dp), spacing = 0.dp) {
-            people.forEachIndexed { index, person ->
+        // One card per person; the avatar takes the colour of what they are doing.
+        if (selectedGroup == null) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            people.forEachIndexed { _, person ->
                 key(person.id) {
                     val schedules = state.othersSchedules.filter { it.userId == person.id }
                     val status = if (state.selectedPerson?.id == person.id) contactStatus(person, state)
@@ -1907,12 +2141,26 @@ private fun People(state: AccountState, actions: AccountActions) {
                         is UserCurrentStatus.Loading -> Triple("Consultando…", TextSecondary, InnerBg)
                     }
                     val label = listOfNotNull(shown, status.place).joinToString(" · ")
-                    if (index > 0) HorizontalDivider(color = CardBorder)
-                    Row(Modifier.fillMaxWidth().selectable(selected = state.selectedPerson?.id == person.id,
+                    val avatarFill = when (status) {
+                        is UserCurrentStatus.FreeTime -> FillMint
+                        is UserCurrentStatus.InClass -> FillRose
+                        is UserCurrentStatus.Override -> FillViolet
+                        else -> null
+                    }
+                    val avatarInk = when (status) {
+                        is UserCurrentStatus.FreeTime -> OnFillMint
+                        is UserCurrentStatus.InClass -> OnFillRose
+                        is UserCurrentStatus.Override -> OnFillViolet
+                        else -> null
+                    }
+                    val picked = state.selectedPerson?.id == person.id
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)
+                        .border(if (picked) 2.dp else 1.dp, if (picked) MaterialTheme.colorScheme.primary else CardBorder, RoundedCornerShape(24.dp))
+                        .selectable(selected = picked,
                         enabled = !state.busy, role = Role.RadioButton, onClick = { actions.selectPerson(person) })
                         .padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ProfileAvatar(controls.nameOf(person), Modifier.size(44.dp))
+                        ProfileAvatar(controls.nameOf(person), Modifier.size(48.dp), fill = avatarFill, ink = avatarInk)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(controls.nameOf(person), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
@@ -1939,17 +2187,11 @@ private fun People(state: AccountState, actions: AccountActions) {
             }
         }
     }
-    OutlinedButton(onClick = { connect = true }, modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(onClick = { connect = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(2.dp, HeroBorder)) {
         Icon(Icons.Default.PersonAddAlt, null, Modifier.size(19.dp))
         Spacer(Modifier.width(8.dp))
         Text("Conectar con alguien")
-    }
-    if (state.signals.isNotEmpty()) Panel {
-        SectionHeading(Icons.Default.MarkChatUnread, "Te han escrito", "Mensajes recientes · Últimas 24 horas")
-        state.signals.forEach { signal ->
-            ReceivedSignalItem(signal, state.profiles.find { it.id == signal.senderId }?.let(controls::nameOf) ?: "Persona conectada",
-                state.busy, actions)
-        }
     }
     PlansPanel(state, actions)
     GroupPlanPollsPanel(state, actions)
@@ -1967,11 +2209,10 @@ private fun People(state: AccountState, actions: AccountActions) {
             val busy = current is UserCurrentStatus.InClass ||
                 (current is UserCurrentStatus.Override && !current.customLocation.trim().equals("Disponible", ignoreCase = true))
             val watching = state.freeAlerts.any { it.targetId == person.id }
-            Surface(shape = CardShape, color = FreeSurface, contentColor = FreeInk, border = BorderStroke(1.dp, FreeInk.copy(alpha = .18f))) {
+            Surface(shape = RoundedCornerShape(28.dp), color = FillMint, contentColor = OnFillMint) {
                 Row(Modifier.fillMaxWidth().clickable { showAvailability = true }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(38.dp).background(FreeInk.copy(alpha = .12f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center) { Icon(Icons.Default.EventAvailable, null, Modifier.size(19.dp)) }
+                    FilledIcon(Icons.Default.EventAvailable, OnFillMint, FillMint)
                     Column(Modifier.weight(1f)) {
                         Text("Horas libres en común", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("Ver disponibilidad con ${person.displayName}", style = MaterialTheme.typography.bodySmall)
@@ -2355,7 +2596,10 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
             val other = name(if (received) plan.senderId else plan.recipientId)
             Surface(shape = RoundedCornerShape(16.dp), color = CardBg, border = BorderStroke(1.dp, CardBorder)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(plan.title, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        runCatching { Instant.parse(plan.startsAt).atZone(zone).toLocalDate() }.getOrNull()?.let { DateBlock(it) }
+                        Text(plan.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
                     Text(Plans.whenText(plan.startsAt, plan.endsAt, zone).replaceFirstChar(Char::titlecase),
                         color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     if (plan.location.isNotBlank()) Text(plan.location, color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2601,7 +2845,10 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
     var accountSheet by remember { mutableStateOf<AccountSheet?>(null) }
     PageHeading("", "Perfil y ajustes", "")
     state.profile?.let { profile ->
-        ProfileHeader(profile, enabled = !state.busy) { accountSheet = AccountSheet.Profile }
+        ProfileHeader(profile, enabled = !state.busy, stats = listOf(
+            state.schedules.count { it.userId == profile.id }.toString() to "Actividades",
+            state.connections.size.toString() to "Personas",
+            state.autoPlaces.size.toString() to "Lugares")) { accountSheet = AccountSheet.Profile }
     }
     SettingsGroupLabel("Preferencias")
     Panel {
@@ -2609,9 +2856,20 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         Surface(shape = RoundedCornerShape(16.dp), color = AppBackground.copy(alpha = .35f), border = BorderStroke(1.dp, CardBorder)) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusLine(if (nearAlerts) "Near · Hay avisos activados" else "Near · Todos los avisos desactivados", nearAlerts)
-                StatusLine(if (notificationsAllowed) "Android · Permite las notificaciones" else "Android · Bloquea las notificaciones",
-                    notificationsAllowed, problem = !notificationsAllowed)
+                // When nothing is in the way, one line says so; otherwise each side shows what is wrong.
+                if (nearAlerts && notificationsAllowed && silencedChannels.isEmpty()) Row(
+                    Modifier.fillMaxWidth().padding(end = 4.dp).background(SkyContainer, RoundedCornerShape(14.dp)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledIcon(Icons.Default.Check, FillMint, OnFillMint, size = 34.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("Los avisos llegan bien", style = MaterialTheme.typography.titleSmall)
+                        Text("Near y Android permiten las notificaciones.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                } else {
+                    StatusLine(if (nearAlerts) "Near · Hay avisos activados" else "Near · Todos los avisos desactivados", nearAlerts)
+                    StatusLine(if (notificationsAllowed) "Android · Permite las notificaciones" else "Android · Bloquea las notificaciones",
+                        notificationsAllowed, problem = !notificationsAllowed)
+                }
                 if (notificationsAllowed) silencedChannels.forEach { channel ->
                     SettingsRow(Icons.Default.NotificationsOff, "Android silenció: ${channel.title}", tint = MaterialTheme.colorScheme.error) {
                         context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
@@ -3257,31 +3515,38 @@ private fun AttendanceRow(summary: com.example.findme.attendance.Attendance.Summ
 
 /** Avatar, name and handle at the top of the profile, with a single entry point to edit them. */
 @Composable
-private fun ProfileHeader(profile: AccountProfile, enabled: Boolean, onEdit: () -> Unit) {
-    Panel {
+private fun ProfileHeader(profile: AccountProfile, enabled: Boolean, stats: List<Pair<String, String>> = emptyList(), onEdit: () -> Unit) {
+    FilledCard(AccentContainer, TextPrimary, shape = RoundedCornerShape(30.dp), padding = PaddingValues(20.dp), spacing = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ProfileAvatar(profile.displayName, Modifier.size(58.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(profile.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ProfileAvatar(profile.displayName, Modifier.size(72.dp), fill = FillViolet, ink = OnFillViolet)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(profile.displayName, style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                 profile.username?.let { Text("@$it", color = TextSecondary, style = MonoLabel) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = TextMuted)
-                    Text(profile.timezone, color = TextMuted, style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = TextSecondary)
+                    Text(profile.timezone, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
-        OutlinedButton(onClick = onEdit, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Editar perfil")
+        if (stats.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            stats.forEach { (value, label) ->
+                Column(Modifier.weight(1f).background(AppBackground.copy(alpha = .4f), RoundedCornerShape(18.dp)).padding(12.dp)) {
+                    Text(value, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = TextSecondary, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
+        InkButton("Editar perfil", TextPrimary, AccentContainer, Modifier.fillMaxWidth(), enabled = enabled,
+            icon = Icons.Default.Edit, onClick = onEdit)
     }
 }
 
 /** Small uppercase label that groups the settings cards below it. */
 @Composable
 private fun SettingsGroupLabel(text: String) {
-    Text(text.uppercase(), Modifier.padding(start = 4.dp, top = 6.dp), color = TextMuted,
-        style = MaterialTheme.typography.labelMedium, letterSpacing = 1.2.sp)
+    Text(text, Modifier.padding(start = 4.dp, top = 6.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
 }
 
 @Composable
@@ -3358,8 +3623,9 @@ private fun SettingsRow(icon: ImageVector, label: String, enabled: Boolean = tru
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (tint == TextPrimary && enabled) TextSecondary else color)
-        Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyLarge)
+        if (tint == TextPrimary) FilledIcon(icon, AccentContainer, if (enabled) MaterialTheme.colorScheme.primary else TextMuted, size = 36.dp)
+        else FilledIcon(icon, FillRose, OnFillRose, size = 36.dp)
+        Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = TextMuted)
     }
 }
@@ -3438,6 +3704,32 @@ private fun CardAction(icon: ImageVector, label: String, enabled: Boolean, modif
         Icon(icon, null, Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** One of the things that can be done from a screen, as a tile with its icon on a colour. */
+@Composable
+private fun ToolTile(icon: ImageVector, label: String, fill: Color, ink: Color, modifier: Modifier = Modifier,
+    enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 112.dp), shape = RoundedCornerShape(22.dp),
+        color = CardBg, contentColor = TextPrimary, border = BorderStroke(1.dp, CardBorder),
+        shadowElevation = if (IsLightTheme) 6.dp else 0.dp) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledIcon(icon, fill, ink, size = 36.dp)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The day of a plan as a calendar leaf: the weekday on a violet band over the number. */
+@Composable
+private fun DateBlock(date: LocalDate) {
+    Column(Modifier.width(52.dp).clip(RoundedCornerShape(14.dp)).background(InnerBg), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(date.format(DateTimeFormatter.ofPattern("EEE", Locale.forLanguageTag("es"))).take(3).uppercase(),
+            Modifier.fillMaxWidth().background(FillViolet).padding(vertical = 2.dp), color = OnFillViolet,
+            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+        Text(date.dayOfMonth.toString(), Modifier.padding(vertical = 3.dp), style = MaterialTheme.typography.headlineSmall)
     }
 }
 

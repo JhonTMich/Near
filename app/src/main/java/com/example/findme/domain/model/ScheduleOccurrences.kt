@@ -49,7 +49,9 @@ fun List<ScheduleDto>.occurrencesOn(date: LocalDate, zone: ZoneId): List<Schedul
 
 /** An exception can suppress at most one weekly start. Include an extra week if today's start passed. */
 fun ScheduleDto.nextOccurrence(after: ZonedDateTime): ScheduleOccurrence? {
-    val from = after.toLocalDate()
+    // A series that has not begun yet is searched from its first date, however far that is.
+    val from = startsOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        ?.takeIf { it.isAfter(after.toLocalDate()) } ?: after.toLocalDate()
     val interval = if (cycleWeek == 0) 1L else 2L
     val lastRecurring = oneOffDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         ?: from.plusWeeks((occurrenceExceptions.size.toLong() + 1) * interval)

@@ -1,8 +1,8 @@
 package com.example.findme.data.repository
 
 import com.example.findme.data.model.*
+import com.example.findme.data.network.NearSupabase
 import com.example.findme.data.network.SupabaseClientProvider
-import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.Json
@@ -19,13 +19,16 @@ import com.example.findme.domain.model.Username
 import com.example.findme.domain.model.InvitationCode
 
 /** The new account model is isolated from the legacy family-code tables. */
-class AccountRepository {
-    private val client get() = SupabaseClientProvider.client
-    val auth get() = client.auth
+class AccountRepository internal constructor(private val backend: NearSupabase) {
+    constructor() : this(SupabaseClientProvider.backend)
+
+    private val client get() = backend.client
+    val auth get() = backend.auth
     fun userId(): String = requireNotNull(auth.currentUserOrNull()?.id) { "Inicia sesión para continuar." }
 
     suspend fun signIn(username: String, password: String) {
-        auth.importSession(UsernameLogin.signIn(username, password))
+        val session = UsernameLogin.signIn(username, password)
+        backend.sessions.withAuth { importSession(session) }
     }
 
     /** Re-checks the current password with a fresh login before setting the new one. */
@@ -36,17 +39,23 @@ class AccountRepository {
             if (wrong.message == "Usuario o contraseña incorrectos.") throw IllegalArgumentException("La contraseña actual no es correcta.")
             throw wrong
         }
-        require(session.user?.id == null || session.user?.id == userId()) { "La sesión cambió. Vuelve a intentarlo." }
-        auth.importSession(session)
-        auth.updateUser { password = new }
+        backend.sessions.withAuth {
+            require(session.user?.id == null || session.user?.id == userId()) { "La sesión cambió. Vuelve a intentarlo." }
+            importSession(session)
+            updateUser { password = new }
+        }
     }
 
     suspend fun deleteAccount(password: String) {
-        val token = requireNotNull(auth.currentAccessTokenOrNull()) { "Inicia sesión para continuar." }
-        AccountDeletion.delete(token, password)
-        // The server already revoked the account; only forget the local session.
-        auth.clearSession()
+        backend.sessions.withFreshSession { session ->
+            val token = requireNotNull(session?.accessToken) { "Inicia sesión para continuar." }
+            AccountDeletion.delete(token, password)
+            // The server already revoked the account; only forget the local session.
+            clearSession()
+        }
     }
+
+    suspend fun signOut() = backend.sessions.withAuth { signOut() }
 
     suspend fun ensureProfile(): AccountProfile {
         val id = userId()
@@ -209,7 +218,7 @@ class AccountRepository {
         val ownerId = userId()
         require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
         val rows = activities.map { it.copy(occurrenceExceptions = emptyMap()) }
-        if (rows.none { it.travelMinutes > 0 || it.cycleWeek > 0 }) {
+        if (rows.none { it.travelMinutes > 0 || it.cycleWeek > 0 || it.hasRange }) {
             // A legacy server can still save rows that have no travel setting. The explicit zero
             // also lets an upgraded server clear an existing travel time.
             try {
@@ -227,7 +236,10 @@ class AccountRepository {
         val payload = kotlinx.serialization.json.JsonArray(rows.map { row ->
             kotlinx.serialization.json.JsonObject(wire.encodeToJsonElement(row).jsonObject +
                 ("travel_minutes" to kotlinx.serialization.json.JsonPrimitive(row.travelMinutes)) +
-                ("cycle_week" to kotlinx.serialization.json.JsonPrimitive(row.cycleWeek)))
+                ("cycle_week" to kotlinx.serialization.json.JsonPrimitive(row.cycleWeek)) +
+                // Sent even when empty, so removing the dates of a series clears them on the server.
+                ("starts_on" to kotlinx.serialization.json.JsonPrimitive(row.startsOn)) +
+                ("ends_on" to kotlinx.serialization.json.JsonPrimitive(row.endsOn)))
         })
         return client.postgrest["personal_schedule"].upsert(payload) { select() }.decodeList<ScheduleDto>()
     }
@@ -414,6 +426,17 @@ class AccountRepository {
         val clean = name.trim()
         require(clean.length in 1..40) { "El nombre del grupo debe tener entre 1 y 40 caracteres." }
         require(members.size <= 20) { "Un grupo puede tener hasta 20 personas." }
+        // One request and one transaction on the server, so a failure never leaves the group half saved.
+        try {
+            return client.postgrest.rpc("save_person_group", buildJsonObject {
+                put("group_id", id)
+                put("group_name", clean)
+                put("member_ids", kotlinx.serialization.json.JsonArray(members.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            }).decodeAs<PersonGroup>()
+        } catch (error: io.github.jan.supabase.postgrest.exception.PostgrestRestException) {
+            // PGRST202: a server that does not have the function yet. Save in steps, as before.
+            if (error.code != "PGRST202") throw error
+        }
         val group = if (id == null) client.postgrest["person_groups"].insert(buildJsonObject {
             put("id", UUID.randomUUID().toString()); put("owner_id", userId()); put("name", clean)
         }) { select() }.decodeSingle<PersonGroup>()
@@ -565,7 +588,7 @@ class AccountRepository {
     }
 
     suspend fun exchangeRecoveryCode(code: String) {
-        try { auth.exchangeCodeForSession(code) }
+        try { backend.sessions.withAuth { exchangeCodeForSession(code) } }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
             throw IllegalArgumentException("El enlace ya se usó, venció o se pidió desde otro teléfono. Solicita uno nuevo desde este teléfono.")
@@ -574,6 +597,9 @@ class AccountRepository {
 
     suspend fun setPassword(password: String) {
         require(password.length in 8..128) { "La contraseña debe tener entre 8 y 128 caracteres." }
-        auth.updateUser { this.password = password }
+        backend.sessions.withFreshSession { session ->
+            requireNotNull(session) { "Inicia sesión para continuar." }
+            updateUser { this.password = password }
+        }
     }
 }
