@@ -13,7 +13,6 @@ import com.example.findme.data.network.SupabaseClientProvider
 import com.example.findme.data.repository.AccountRepository
 import com.example.findme.util.NotificationHelper
 import com.example.findme.widget.WidgetStore
-import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,7 +50,7 @@ class MessageReplyReceiver : BroadcastReceiver() {
             val sent = try {
                 withTimeoutOrNull(9_000) {
                     if (text == null) return@withTimeoutOrNull false
-                    val auth = SupabaseClientProvider.client.auth
+                    val auth = SupabaseClientProvider.auth
                     auth.awaitInitialization()
                     // Only from the account that received the message, and only to someone it is still connected with.
                     if (auth.currentUserOrNull()?.id != owner) return@withTimeoutOrNull false
