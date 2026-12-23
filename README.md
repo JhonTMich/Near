@@ -15,11 +15,12 @@ Near te ayuda a organizar tu día y estar al tanto de tu gente. Consulta qué ti
 
 Tú decides con quién compartes tu horario y tu estado. También puedes silenciar avisos o gestionar cada conexión desde **Personas**. Los lugares que guardas para el estado automático se quedan en tu teléfono: solo se comparte su nombre.
 
-## Novedades de 2.0.0
+## Novedades de 2.1.0
 
-- Programa [alarmas y avisos](docs/notificaciones.md) con hasta tres horas de anticipación. Omite una alarma desde el aviso previo o detenla deslizando su notificación cuando esté sonando.
-- Edita actividades desde Hoy, cambia sus colores, duplica clases y deshaz una eliminación durante los seis segundos siguientes. El horario descuenta los traslados y avisa si falta tiempo para llegar.
-- Elige favoritos y silencia temporalmente a una persona. En Perfil puedes configurar horas de descanso, revisar los avisos recientes y consultar tu [asistencia semanal y por materia](docs/asistencia.md).
+- Near estrena aspecto: cada actividad lleva el color de su categoría, tu estado actual ocupa una tarjeta con la cuenta atrás de lo que queda, y las secciones se abren desde una barra flotante. También cambian las tipografías.
+- Repite una actividad solo entre dos fechas: elige «Desde» y «Hasta» al crearla y, fuera de ese rango, ese hueco vuelve a quedar libre.
+- Personas muestra primero los mensajes recibidos y quién está libre ahora. Hoy enseña a tu gente en fichas, y Horario reúne pausar, importar un calendario y el tiempo libre protegido.
+- Tras un viaje, los recordatorios y los widgets siguen la zona horaria del teléfono sin tener que abrir Near.
 
 ## Registro con acceso limitado
 
