@@ -64,8 +64,12 @@ fun ScheduleDto.activeWindow(now: ZonedDateTime): ScheduleWindow? {
 internal fun ScheduleDto.windowOn(date: LocalDate, zone: ZoneId): ScheduleWindow? {
     val startNanos = runCatching { scheduleTimeNanos(startTime) }.getOrNull() ?: return null
     val endNanos = runCatching { scheduleTimeNanos(endTime) }.getOrNull() ?: return null
-    val start = date.atStartOfDay().plusNanos(startNanos).atZone(zone)
-    val end = date.atStartOfDay().plusDays(if (endsNextDay) 1 else 0)
-        .plusNanos(endNanos).atZone(zone)
+    val localStart = date.atStartOfDay().plusNanos(startNanos)
+    val localEnd = date.atStartOfDay().plusDays(if (endsNextDay) 1 else 0).plusNanos(endNanos)
+    val start = localStart.atZone(zone)
+    var end = localEnd.atZone(zone)
+    // Inside the hour a clock change skips, both ends land on the same instant and the activity
+    // vanished that day: keep its length from the moved start instead.
+    if (!start.isBefore(end) && localStart.isBefore(localEnd)) end = start.plus(java.time.Duration.between(localStart, localEnd))
     return ScheduleWindow(start, end).takeIf { it.start.isBefore(it.end) }
 }

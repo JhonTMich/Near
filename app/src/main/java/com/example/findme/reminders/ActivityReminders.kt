@@ -131,8 +131,9 @@ object ActivityReminders {
             ReminderAlarm.cancel(context)
             return@withLock
         }
-        val zone = data.profiles.find { it.id == data.owner }?.timezone
-            ?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+        // The phone's zone, not the cached profile's: after a trip the profile only catches up when the
+        // app is opened, and until then every reminder would ring at the old zone's hour.
+        val zone = ZoneId.systemDefault()
         val now = ZonedDateTime.now(zone)
         val own = data.schedules.filter { it.userId == data.owner }
         val items = ReminderPlan.items(own, now, settings)
