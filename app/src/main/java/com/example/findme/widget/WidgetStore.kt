@@ -116,11 +116,42 @@ object WidgetStore {
         val schedules = async { repo.accessibleSchedules() }
         val statuses = async { repo.accessibleStatuses() }
         val pauses = async { repo.pauses() }
-        val people = profiles.await()
+        val people = followPhoneZone(repo, owner, profiles.await())
         val activities = schedules.await().withPauses(pauses.await())
         val overrides = statuses.await()
         // A request started before logout must never restore the previous account's data.
         if (repo.auth.currentUserOrNull()?.id == owner) publish(context, owner, people, activities, overrides, requestedAt) { repo.auth.currentUserOrNull()?.id == owner }
+    }
+
+    /** A zone the server refused, so an unknown phone zone is not sent again on every background sync. */
+    @Volatile private var refusedZone: String? = null
+
+    /** The zone to save in the profile so it matches the phone's, or null when there is nothing to change. */
+    internal fun zoneToFollow(profileZone: String, phoneZone: String, refused: String?): String? =
+        phoneZone.takeIf { it.isNotBlank() && it != profileZone && it != refused }
+
+    /**
+     * The schedule is read in the profile's zone, which used to catch up with the phone only when Near
+     * was opened: after a trip, reminders and widgets kept the old zone's hours until then. The
+     * background sync now moves the profile to the phone's zone too.
+     */
+    private suspend fun followPhoneZone(repo: AccountRepository, owner: String, profiles: List<AccountProfile>): List<AccountProfile> {
+        val own = profiles.find { it.id == owner } ?: return profiles
+        val zone = zoneToFollow(own.timezone, ZoneId.systemDefault().id, refusedZone) ?: return profiles
+        return try {
+            val updated = repo.updateTimezone(zone)
+            profiles.map { if (it.id == owner) updated else it }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (error: io.github.jan.supabase.postgrest.exception.PostgrestRestException) {
+            // The server only accepts zones it knows; keep the profile's and stop asking for this one.
+            android.util.Log.w("WidgetStore", "Time zone not accepted (code ${error.code})")
+            refusedZone = zone
+            profiles
+        } catch (error: Exception) {
+            // No network: the next sync tries again.
+            android.util.Log.w("WidgetStore", "Unable to synchronize time zone (${error.javaClass.simpleName})")
+            profiles
+        }
     }
 
     internal fun freshnessLabel(syncedAt: Long, failed: Boolean, now: Instant, zone: ZoneId): String =

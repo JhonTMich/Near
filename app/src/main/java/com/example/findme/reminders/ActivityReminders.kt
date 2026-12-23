@@ -247,6 +247,12 @@ class RemindersRescheduleReceiver : BroadcastReceiver() {
                             }
                         }
                     }
+                    if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                        // The schedule is read in the profile's zone: sync now so the profile follows the
+                        // phone and everything below is rescheduled again with the new zone.
+                        runCatching { GlanceWidgetWorker.enqueueRefresh(app, latest = true) }
+                            .onFailure { android.util.Log.w("ActivityReminders", "Could not sync after a time zone change", it) }
+                    }
                     if (replacing) {
                         runCatching { WorkManager.getInstance(app).cancelUniqueWork("WidgetStatusBoundary") }
                             .onFailure { android.util.Log.w("ActivityReminders", "Could not cancel legacy widget work", it) }
