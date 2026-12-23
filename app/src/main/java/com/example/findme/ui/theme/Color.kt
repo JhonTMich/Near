@@ -130,4 +130,4 @@ val FillRose: Color @Composable @ReadOnlyComposable get() = palette.fillRose
 val OnFillRose: Color @Composable @ReadOnlyComposable get() = palette.onFillRose
 
 /** Dark or light ink for a fill outside the palette, such as a colour the person chose for an activity. */
-fun inkOn(fill: Color): Color = if (fill.luminance() > .45f) Color(0xFF1B1433) else Color.White
+fun inkOn(fill: Color): Color = if (fill.luminance() > .18f) Color(0xFF1B1433) else Color.White

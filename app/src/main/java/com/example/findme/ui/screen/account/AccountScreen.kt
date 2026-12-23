@@ -234,10 +234,10 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                             Triple("Personas", "Personas", Icons.Default.PeopleOutline), Triple("Cuenta", "Perfil", Icons.Default.PersonOutline)).forEach { (id, title, icon) ->
                             val selected = tab == id
                             Surface(selected = selected, onClick = { tab = id },
-                                modifier = Modifier.testTag("near-tab-$title").weight(if (selected) 1.5f else 1f).height(54.dp),
+                                modifier = Modifier.testTag("near-tab-$title").weight(if (selected) 1.9f else 1f).height(54.dp),
                                 shape = RoundedCornerShape(24.dp), color = if (selected) FillViolet else Color.Transparent,
                                 contentColor = if (selected) OnFillViolet else TextSecondary) {
-                                if (selected) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                                if (selected) Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                                     Icon(icon, null, Modifier.size(20.dp))
                                     Text(title, maxLines = 1, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
