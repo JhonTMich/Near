@@ -130,16 +130,23 @@ object ReminderAlarm {
         runCatching { context.startService(Intent(context, ReminderAlarmService::class.java).setAction(ACTION_SNOOZE).putExtra("target", current.value?.token)) }
     }
 
-    internal fun scheduleSnooze(context: Context, ringing: Ringing, at: Instant) {
+    /** [done] runs on the main thread once the snooze is stored, or could not be. */
+    internal fun scheduleSnooze(context: Context, ringing: Ringing, at: Instant, done: () -> Unit = {}) {
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
-            val data = WidgetStore.data(app) ?: return@launch
-            if (!ringing.id.startsWith("${data.owner}:")) return@launch
-            val repository = AccountSettingsRepository(app)
-            if (!repository.settings(data.owner).first().reminders) return@launch
-            repository.updateOptions(data.owner) { it.copy(snoozes = it.snoozes + (ringing.id to at.toEpochMilli())) }
-            ActivityReminders.reschedule(app)
-            com.example.findme.widget.NearWidgets.updateAll(app)
+            try {
+                val data = WidgetStore.data(app) ?: return@launch
+                if (!ringing.id.startsWith("${data.owner}:")) return@launch
+                val repository = AccountSettingsRepository(app)
+                if (!repository.settings(data.owner).first().reminders) return@launch
+                repository.updateOptions(data.owner) { it.copy(snoozes = it.snoozes + (ringing.id to at.toEpochMilli())) }
+                ActivityReminders.reschedule(app)
+                com.example.findme.widget.NearWidgets.updateAll(app)
+            } catch (error: Exception) {
+                android.util.Log.w("ReminderAlarm", "Snooze not stored (${error.javaClass.simpleName})")
+            } finally {
+                Handler(Looper.getMainLooper()).post(done)
+            }
         }
     }
 
@@ -189,10 +196,17 @@ class ReminderAlarmService : Service() {
                 finish(missed = false)
             }
             ReminderAlarm.ACTION_SNOOZE -> {
-                ReminderAlarm.ringing.value?.let { ringing ->
-                    ringing.snoozeUntil?.let { ReminderAlarm.scheduleSnooze(this, ringing, it) }
-                }
-                finish(missed = false)
+                val ringing = ReminderAlarm.ringing.value
+                val until = ringing?.snoozeUntil
+                if (ringing != null && until != null) {
+                    // Quiet at once, but stay alive until the snooze is stored: once the service stops,
+                    // Android may end the process and the alarm would never ring again.
+                    handler.removeCallbacks(timeout)
+                    silence()
+                    ReminderAlarm.scheduleSnooze(this, ringing, until) {
+                        if (ReminderAlarm.ringing.value?.token == ringing.token) finish(missed = false)
+                    }
+                } else finish(missed = false)
             }
             else -> {
                 val ringing = ReminderAlarm.Ringing.from(intent)
