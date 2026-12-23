@@ -533,20 +533,24 @@ private fun LoginStage(viewport: Dp, content: @Composable ColumnScope.() -> Unit
     // above the panel (the panel covers the 28dp bottom padding itself). Only taller forms, such as
     // registration, then need to scroll.
     val panelMin = (viewport - 8.dp - 116.dp).coerceAtLeast(0.dp)
-    // Bleed past the screen's 20dp side and 28dp bottom padding so the panel reaches both edges and the bottom.
+    // Bleed past the screen's 20dp side and top padding and its 28dp bottom padding, so the violet stage
+    // starts right under the top bar and the panel reaches both edges and the bottom.
     Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
         val side = 20.dp.roundToPx()
+        val top = 20.dp.roundToPx()
         val bottom = 28.dp.roundToPx()
         val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * side, maxWidth = constraints.maxWidth + 2 * side))
-        layout(constraints.maxWidth, placeable.height - bottom) { placeable.place(-side, 0) }
+        layout(constraints.maxWidth, (placeable.height - bottom - top).coerceAtLeast(0)) { placeable.place(-side, -top) }
     }) {
+        // The stage the mascot stands on: a violet block the panel rises over.
+        Box(Modifier.fillMaxWidth().height(190.dp).background(FillViolet, RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)))
         Image(painterResource(R.drawable.near_mascot_head), null,
-            Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(176.dp, 128.dp))
-        Column(Modifier.padding(top = 116.dp).fillMaxWidth().heightIn(min = panelMin)
+            Modifier.align(Alignment.TopCenter).padding(top = 28.dp).size(176.dp, 128.dp))
+        Column(Modifier.padding(top = 136.dp).fillMaxWidth().heightIn(min = panelMin)
             .background(LoginPanel, LedgeShape).padding(start = 24.dp, end = 24.dp, top = 48.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         Image(painterResource(R.drawable.near_mascot_paws), null,
-            Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(176.dp, 128.dp))
+            Modifier.align(Alignment.TopCenter).padding(top = 28.dp).size(176.dp, 128.dp))
     }
 }
 
@@ -1199,8 +1203,17 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions, calend
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Semana siguiente")
         }
     }
+    // Under each day, one mark per activity in the colour of its category.
+    val light = IsLightTheme
+    val marks = week.map { occurrencesOfDay ->
+        occurrencesOfDay.take(3).map { occurrence ->
+            val category = ActivityCategory.fromKey(occurrence.schedule.category, occurrence.schedule.title)
+            activityColors[state.settings.options.colors[occurrence.schedule.id]]
+                ?: if (light) category.accentColor else category.fillColor
+        }
+    }
     WeeklyScheduleHeader(dates, day, onDaySelected = { day = it },
-        activities = week.zip(calendarWeek) { near, google -> near.size + google.size })
+        activities = week.zip(calendarWeek) { near, google -> near.size + google.size }, marks = marks)
     if (calendarRead.failed) FormProblem("No pudimos leer Google Calendar.")
     val occurrences = week[day - 1]
     val calendarDay = calendarWeek[day - 1]
@@ -2037,6 +2050,29 @@ private fun People(state: AccountState, actions: AccountActions) {
             enabled = !state.busy,
             modifier = Modifier.fillMaxWidth()
         ) { Text("Solicitud de horario de ${controls.nameOf(requester)}") }
+    }
+    // Who can be reached right now, before the whole list.
+    val freeNow = if (selectedGroup == null) people.filter { person ->
+        key(person.id) {
+            state.incomingVisibility[person.id]?.sharesSchedule == true && contactStatus(person, state,
+                state.othersSchedules.filter { it.userId == person.id },
+                state.othersStatuses.filter { it.userId == person.id }) is UserCurrentStatus.FreeTime
+        }
+    } else emptyList()
+    if (freeNow.isNotEmpty()) FilledCard(FillMint, OnFillMint, spacing = 12.dp) {
+        val names = freeNow.map(controls::nameOf)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Eyebrow("Libres ahora", color = OnFillMint)
+                Text(when (names.size) {
+                    1 -> "${names[0]} está libre"
+                    2 -> "${names[0]} y ${names[1]} están libres"
+                    else -> "${names[0]}, ${names[1]} y ${names.size - 2} más"
+                }, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            ProfileAvatar(names[0], Modifier.size(48.dp), fill = OnFillMint, ink = FillMint)
+        }
+        InkButton("Ver a ${names[0]}", OnFillMint, FillMint, enabled = !state.busy) { actions.selectPerson(freeNow[0]) }
     }
     if (state.connections.isEmpty()) {
         EmptyPanel(Icons.Default.PeopleOutline, "Lo cotidiano se comparte", "Conecta con una persona para ver sus estados y horarios. Tú decides con quién.")
