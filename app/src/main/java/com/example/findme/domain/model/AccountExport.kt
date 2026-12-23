@@ -36,6 +36,8 @@ object AccountExport {
                         put("ends_next_day", row.endsNextDay); put("title", row.title); put("location", row.location)
                         put("category", row.category); put("modality", row.modality)
                         row.oneOffDate?.let { put("only_on", it) }
+                        row.startsOn?.let { put("from", it) }
+                        row.endsOn?.let { put("until", it) }
                     }
                 }
             }

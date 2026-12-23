@@ -26,6 +26,13 @@ fun validateOneOffDate(date: java.time.LocalDate, today: java.time.LocalDate): S
     else -> null
 }
 
+/** The dates a weekly activity runs between must be in order; either may be left open. */
+fun validateScheduleRange(startsOn: String?, endsOn: String?): String? {
+    val first = startsOn?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() ?: return "La fecha de inicio no es válida." }
+    val last = endsOn?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() ?: return "La fecha de fin no es válida." }
+    return if (first != null && last != null && last.isBefore(first)) "La fecha de fin no puede ser anterior a la de inicio." else null
+}
+
 fun findScheduleConflict(
     schedules: List<ScheduleDto>,
     activity: ScheduleDto

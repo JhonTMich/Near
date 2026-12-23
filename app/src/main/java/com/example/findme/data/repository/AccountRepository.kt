@@ -218,7 +218,7 @@ class AccountRepository internal constructor(private val backend: NearSupabase) 
         val ownerId = userId()
         require(activities.isNotEmpty() && activities.all { it.userId == ownerId })
         val rows = activities.map { it.copy(occurrenceExceptions = emptyMap()) }
-        if (rows.none { it.travelMinutes > 0 || it.cycleWeek > 0 }) {
+        if (rows.none { it.travelMinutes > 0 || it.cycleWeek > 0 || it.hasRange }) {
             // A legacy server can still save rows that have no travel setting. The explicit zero
             // also lets an upgraded server clear an existing travel time.
             try {
@@ -236,7 +236,10 @@ class AccountRepository internal constructor(private val backend: NearSupabase) 
         val payload = kotlinx.serialization.json.JsonArray(rows.map { row ->
             kotlinx.serialization.json.JsonObject(wire.encodeToJsonElement(row).jsonObject +
                 ("travel_minutes" to kotlinx.serialization.json.JsonPrimitive(row.travelMinutes)) +
-                ("cycle_week" to kotlinx.serialization.json.JsonPrimitive(row.cycleWeek)))
+                ("cycle_week" to kotlinx.serialization.json.JsonPrimitive(row.cycleWeek)) +
+                // Sent even when empty, so removing the dates of a series clears them on the server.
+                ("starts_on" to kotlinx.serialization.json.JsonPrimitive(row.startsOn)) +
+                ("ends_on" to kotlinx.serialization.json.JsonPrimitive(row.endsOn)))
         })
         return client.postgrest["personal_schedule"].upsert(payload) { select() }.decodeList<ScheduleDto>()
     }

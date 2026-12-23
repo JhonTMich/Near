@@ -31,7 +31,13 @@ data class ScheduleDto(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     @SerialName("travel_minutes") val travelMinutes: Int = 0,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    @SerialName("cycle_week") val cycleWeek: Int = 0
+    @SerialName("cycle_week") val cycleWeek: Int = 0,
+    /** "yyyy-MM-dd": the first and last date a weekly activity runs on, both included. Null leaves that end open. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    @SerialName("starts_on") val startsOn: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    @SerialName("ends_on") val endsOn: String? = null
 ) {
     val isOneOff: Boolean get() = oneOffDate != null
+    val hasRange: Boolean get() = startsOn != null || endsOn != null
 }
