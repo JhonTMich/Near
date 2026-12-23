@@ -30,6 +30,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
@@ -192,38 +193,61 @@ fun AccountContent(state: AccountState, actions: AccountActions,
                 }
             }
             state.deleting.forEach { (id, title) ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Se eliminará $title", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { actions.undoDelete(id) }) { Text("Deshacer") }
+                Surface(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp), shape = RoundedCornerShape(18.dp),
+                    color = FillRose, contentColor = OnFillRose) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.DeleteForever, null, Modifier.size(18.dp))
+                        Text("Se eliminará $title", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge)
+                        TextButton(onClick = { actions.undoDelete(id) }, colors = ButtonDefaults.textButtonColors(contentColor = OnFillRose)) {
+                            Text("Deshacer", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
             val activeAlarm by ReminderAlarm.ringing.collectAsStateWithLifecycle()
             activeAlarm?.let { alarm ->
                 val context = LocalContext.current
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Button(onClick = { ReminderAlarm.stop(context) }) { Text("Detener alarma") }
+                Surface(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp), shape = RoundedCornerShape(22.dp),
+                    color = FillPeach, contentColor = OnFillPeach) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.Alarm, null, Modifier.size(20.dp))
+                        Text(alarm.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall)
+                        InkButton("Detener alarma", OnFillPeach, FillPeach) { ReminderAlarm.stop(context) }
+                    }
                 }
             }
             if (state.signedIn) HorizontalDivider(color = CardBorder)
         }
     }, bottomBar = {
         if (state.signedIn && state.profile?.needsProfile == false) {
-            Column(Modifier.fillMaxWidth().background(BarBg).navigationBarsPadding()) {
-                HorizontalDivider(color = CardBorder)
-                NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp,
-                    windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.heightIn(min = 68.dp)) {
-                    listOf(Triple("Mi día", "Hoy", Icons.Default.Today), Triple("Horario", "Horario", Icons.Default.CalendarMonth),
-                        Triple("Personas", "Personas", Icons.Default.PeopleOutline), Triple("Cuenta", "Perfil", Icons.Default.PersonOutline)).forEach { (id, title, icon) ->
-                        NavigationBarItem(selected = tab == id, onClick = { tab = id },
-                            modifier = Modifier.testTag("near-tab-$title"),
-                            icon = { Icon(icon, null, Modifier.size(21.dp)) },
-                            label = { Text(title, maxLines = 1, style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (tab == id) FontWeight.Bold else FontWeight.Medium) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary, indicatorColor = AccentContainer,
-                                unselectedIconColor = TextSecondary, unselectedTextColor = TextSecondary))
+            // A floating pill: the open section is a filled capsule with its name beside the icon.
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), color = BarBg,
+                    border = BorderStroke(1.dp, CardBorder), shadowElevation = if (IsLightTheme) 8.dp else 0.dp) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(Triple("Mi día", "Hoy", Icons.Default.Today), Triple("Horario", "Horario", Icons.Default.CalendarMonth),
+                            Triple("Personas", "Personas", Icons.Default.PeopleOutline), Triple("Cuenta", "Perfil", Icons.Default.PersonOutline)).forEach { (id, title, icon) ->
+                            val selected = tab == id
+                            Surface(selected = selected, onClick = { tab = id },
+                                modifier = Modifier.testTag("near-tab-$title").weight(if (selected) 1.5f else 1f).height(54.dp),
+                                shape = RoundedCornerShape(24.dp), color = if (selected) FillViolet else Color.Transparent,
+                                contentColor = if (selected) OnFillViolet else TextSecondary) {
+                                if (selected) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                                    Icon(icon, null, Modifier.size(20.dp))
+                                    Text(title, maxLines = 1, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                } else Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                                    Icon(icon, null, Modifier.size(20.dp))
+                                    Text(title, maxLines = 1, style = MaterialTheme.typography.labelSmall, letterSpacing = 0.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -356,7 +380,7 @@ private fun PageHeading(eyebrow: String, title: String, subtitle: String, traili
         if (eyebrow.isNotBlank()) Eyebrow(eyebrow, color = MaterialTheme.colorScheme.primary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).testTag("near-heading-$title").semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.headlineLarge)
             trailing?.let { Text(it, color = TextSecondary, style = MonoLabel) }
         }
         if (subtitle.isNotBlank()) Text(subtitle, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
