@@ -58,6 +58,48 @@ fun NearCard(
     }
 }
 
+/**
+ * A card filled with one of the palette's solid colours, for what matters most on a screen: the current
+ * activity, the next alarm, who is free. Everything inside takes [ink] unless it sets its own colour.
+ */
+@Composable
+fun FilledCard(
+    color: Color,
+    ink: Color,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(28.dp),
+    padding: PaddingValues = PaddingValues(18.dp),
+    spacing: Dp = 10.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(modifier.fillMaxWidth(), shape = shape, color = color, contentColor = ink) {
+        Column(Modifier.fillMaxWidth().padding(padding), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+    }
+}
+
+/** A filled rounded square holding an icon: the mark of a category or of a setting. */
+@Composable
+fun FilledIcon(icon: ImageVector, color: Color, ink: Color, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+    Box(modifier.size(size).background(color, RoundedCornerShape(size * .35f)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(size * .5f))
+    }
+}
+
+/** The button of a filled card: the card's ink as background, so it reads on any fill. */
+@Composable
+fun InkButton(text: String, ink: Color, fill: Color, modifier: Modifier = Modifier, enabled: Boolean = true,
+    icon: ImageVector? = null, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp),
+        color = if (enabled) ink else ink.copy(alpha = .4f), contentColor = fill) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            icon?.let { Icon(it, null, Modifier.size(18.dp)) }
+            Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 /** A small rounded square holding an icon, at the start of a card title. */
 @Composable
 fun IconBubble(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.primary, modifier: Modifier = Modifier,
