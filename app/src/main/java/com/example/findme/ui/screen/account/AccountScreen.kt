@@ -2051,6 +2051,14 @@ private fun People(state: AccountState, actions: AccountActions) {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Solicitud de horario de ${controls.nameOf(requester)}") }
     }
+    // What people wrote comes first: it is the one thing here that expires.
+    if (state.signals.isNotEmpty()) Panel {
+        SectionHeading(Icons.Default.MarkChatUnread, "Te han escrito", "Mensajes recientes · Últimas 24 horas")
+        state.signals.forEach { signal ->
+            ReceivedSignalItem(signal, state.profiles.find { it.id == signal.senderId }?.let(controls::nameOf) ?: "Persona conectada",
+                state.busy, actions)
+        }
+    }
     // Who can be reached right now, before the whole list.
     val freeNow = if (selectedGroup == null) people.filter { person ->
         key(person.id) {
@@ -2152,13 +2160,6 @@ private fun People(state: AccountState, actions: AccountActions) {
         Icon(Icons.Default.PersonAddAlt, null, Modifier.size(19.dp))
         Spacer(Modifier.width(8.dp))
         Text("Conectar con alguien")
-    }
-    if (state.signals.isNotEmpty()) Panel {
-        SectionHeading(Icons.Default.MarkChatUnread, "Te han escrito", "Mensajes recientes · Últimas 24 horas")
-        state.signals.forEach { signal ->
-            ReceivedSignalItem(signal, state.profiles.find { it.id == signal.senderId }?.let(controls::nameOf) ?: "Persona conectada",
-                state.busy, actions)
-        }
     }
     PlansPanel(state, actions)
     GroupPlanPollsPanel(state, actions)
