@@ -664,20 +664,27 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     }
     val skipped = state.settings.options.skipped
     val first = upcoming.firstOrNull { it.key !in skipped }
-    if (first != null || upcoming.isNotEmpty()) Panel {
+    if (first != null || upcoming.isNotEmpty()) FilledCard(FillPeach, OnFillPeach, spacing = 6.dp) {
         first?.let { item ->
             val whenText = item.remindAt.format(DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
             val left = java.time.Duration.between(now, item.remindAt).seconds
-            Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
-            Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}")
-            FlowRow {
-                TextButton(onClick = { actions.updateOptions { it.skip(item, true) } }) { Text("Omitir una vez") }
-                TextButton(onClick = { reminderTarget = item.schedule }) { Text("Editar avisos") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledIcon(Icons.Default.Alarm, OnFillPeach, FillPeach)
+                Column(Modifier.weight(1f)) {
+                    Text("Próxima alarma · $whenText", style = MaterialTheme.typography.titleSmall)
+                    Text("${item.schedule.title} · en ${compactDuration((left + 59) / 60)}", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InkButton("Omitir una vez", OnFillPeach, FillPeach) { actions.updateOptions { it.skip(item, true) } }
+                TextButton(onClick = { reminderTarget = item.schedule }, modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = OnFillPeach)) { Text("Editar avisos", fontWeight = FontWeight.Bold) }
             }
         }
         upcoming.filter { it.key in skipped }.forEach { item ->
-            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } }) {
-                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}")
+            TextButton(onClick = { actions.updateOptions { it.skip(item, false) } },
+                colors = ButtonDefaults.textButtonColors(contentColor = OnFillPeach)) {
+                Text("Restaurar ${item.schedule.title} · ${item.remindAt.format(hourFormat)}", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -689,7 +696,7 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             is UserCurrentStatus.Error -> "Estado no disponible"
             is UserCurrentStatus.Loading -> "Consultando actividad…"
         }
-        // The span of what is shown now, for the bar under the title: the activity, or the shared status
+        // The span of what is shown now, for the ring beside the title: the activity, or the shared status
         // from the moment it was shared until it ends.
         val span: Pair<ZonedDateTime, ZonedDateTime>? = when (current) {
             is UserCurrentStatus.InClass -> today.firstOrNull { it.schedule.id == current.currentSchedule.id &&
@@ -717,60 +724,93 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
             is UserCurrentStatus.Error -> current.message
             is UserCurrentStatus.Loading -> ""
         }.let { text -> listOfNotNull(current.place, text.takeIf { it.isNotBlank() }).joinToString(" · ") }
-        HeroPanel {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Eyebrow("Estado actual")
-                    Text(title, style = MaterialTheme.typography.headlineMedium)
-                    if (detail.isNotBlank()) Text(detail, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        // The card takes the colour of what is going on: the activity's category, mint while free and
+        // violet for a status the person shared.
+        val chosen = (current as? UserCurrentStatus.InClass)?.let { activityColors[state.settings.options.colors[it.currentSchedule.id]] }
+        val fill = when (current) {
+            is UserCurrentStatus.InClass -> chosen ?: ActivityCategory.fromKey(current.currentSchedule.category, current.currentSchedule.title).fillColor
+            is UserCurrentStatus.FreeTime -> FillMint
+            is UserCurrentStatus.Override -> FillViolet
+            else -> CardBg
+        }
+        val ink = when (current) {
+            is UserCurrentStatus.InClass -> chosen?.let(::inkOn)
+                ?: ActivityCategory.fromKey(current.currentSchedule.category, current.currentSchedule.title).onFillColor
+            is UserCurrentStatus.FreeTime -> OnFillMint
+            is UserCurrentStatus.Override -> OnFillViolet
+            else -> TextPrimary
+        }
+        HeroStage {
+            FilledCard(fill, ink, shape = RoundedCornerShape(30.dp), padding = PaddingValues(22.dp), spacing = 16.dp) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Eyebrow("Estado actual", color = ink)
+                        Text(title, style = MaterialTheme.typography.headlineMedium)
+                        if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (span != null && remaining != null) {
+                        val total = java.time.Duration.between(span.first, span.second).toMillis().toFloat()
+                        val progress = (java.time.Duration.between(span.first, now).toMillis() / total).coerceIn(0f, 1f)
+                        CountdownRing(progress, remaining, ink)
+                    } else StatusOrb(statusIcon(current), ink, fill)
                 }
-                StatusOrb(statusIcon(current))
-            }
-            span?.let { (start, end) ->
-                val total = java.time.Duration.between(start, end).toMillis().toFloat()
-                val progress = (java.time.Duration.between(start, now).toMillis() / total).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp),
-                        color = MaterialTheme.colorScheme.primary, trackColor = TextPrimary.copy(alpha = .12f), gapSize = 0.dp,
-                        drawStopIndicator = {})
+                span?.let { (start, end) ->
                     Row {
-                        Text(start.format(hourFormat), Modifier.weight(1f), style = MonoLabel, color = TextSecondary)
-                        Text(end.format(hourFormat), style = MonoLabel, color = TextSecondary)
+                        Text(start.format(hourFormat), Modifier.weight(1f), style = MonoLabel)
+                        Text(end.format(hourFormat), style = MonoLabel)
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InkButton(if (current is UserCurrentStatus.Override) "Cambiar mi estado" else "Compartir mi estado", ink, fill,
+                        enabled = !state.busy, icon = Icons.AutoMirrored.Filled.Send) { editStatus = true }
+                    if (current is UserCurrentStatus.Override) OutlinedButton(onClick = actions::clearStatus, enabled = !state.busy,
+                        modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp), border = BorderStroke(2.dp, ink),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ink)) {
+                        Text("Volver al horario", fontWeight = FontWeight.Bold)
+                    }
+                    inProgress?.let {
+                        OutlinedButton(onClick = { confirmEnd = true }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(18.dp), border = BorderStroke(2.dp, ink),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ink)) {
+                            Icon(Icons.Default.StopCircle, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Terminar ahora")
+                        }
                     }
                 }
             }
-            Button(onClick = { editStatus = true }, enabled = !state.busy, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)) {
-                Text(if (current is UserCurrentStatus.Override) "Cambiar mi estado" else "Compartir mi estado", fontWeight = FontWeight.Bold)
-            }
-            if (current is UserCurrentStatus.Override) TextButton(onClick = actions::clearStatus, enabled = !state.busy) {
-                Text("Volver al horario", fontWeight = FontWeight.Bold)
-            }
-            inProgress?.let { occurrence ->
-                OutlinedButton(onClick = { confirmEnd = true }, enabled = !state.busy) {
-                    Icon(Icons.Default.StopCircle, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Terminar ahora")
-                }
-                if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false }, shape = RoundedCornerShape(28.dp), containerColor = CardBg,
-                    title = { Text("¿Terminó ${occurrence.schedule.title}?") },
-                    text = { Text("Solo cambia la de hoy: termina a las ${now.format(hourFormat)} y tu gente te verá libre. " +
-                        "Puedes restaurarla desde «Solo esta fecha».", color = TextSecondary) },
-                    confirmButton = { Button(onClick = {
-                        confirmEnd = false
-                        actions.endActivityNow(occurrence.schedule.id, occurrence.originalDate.toString())
-                    }) { Text("Terminar") } },
-                    dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Cancelar") } })
-            }
+        }
+        inProgress?.let { occurrence ->
+            if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false }, shape = RoundedCornerShape(28.dp), containerColor = CardBg,
+                title = { Text("¿Terminó ${occurrence.schedule.title}?") },
+                text = { Text("Solo cambia la de hoy: termina a las ${now.format(hourFormat)} y tu gente te verá libre. " +
+                    "Puedes restaurarla desde «Solo esta fecha».", color = TextSecondary) },
+                confirmButton = { Button(onClick = {
+                    confirmEnd = false
+                    actions.endActivityNow(occurrence.schedule.id, occurrence.originalDate.toString())
+                }) { Text("Terminar") } },
+                dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Cancelar") } })
         }
     }
     if (next == null && morning != null) Panel {
-        Text("Mañana · ${morning.window.start.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
-        Text(morning.schedule.title)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledIcon(Icons.Default.WbSunny, FillViolet, OnFillViolet)
+            Column(Modifier.weight(1f)) {
+                Text("Mañana · ${morning.window.start.format(hourFormat)}", style = MaterialTheme.typography.titleSmall)
+                Text(morning.schedule.title, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
     (leaving ?: morning?.takeIf { next == null && it.schedule.travelMinutes > 0 })?.let { item ->
         val left = java.time.Duration.between(now, item.leaveAt).seconds
         val whenText = if (left > 0) "Faltan ${compactDuration((left + 59) / 60)} para salir" else "Hora de salir"
-        Text("$whenText · ${item.leaveAt.format(hourFormat)} · ${item.schedule.title}", style = MaterialTheme.typography.bodyMedium)
-        if (item.insufficientTravel(withTravel)) FormProblem("El traslado coincide con otra actividad.")
+        FilledCard(FillMint, OnFillMint, padding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), spacing = 8.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledIcon(Icons.AutoMirrored.Filled.ArrowForward, OnFillMint, FillMint)
+                Text("$whenText · ${item.leaveAt.format(hourFormat)} · ${item.schedule.title}", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall)
+            }
+            if (item.insufficientTravel(withTravel)) FormProblem("El traslado coincide con otra actividad.")
+        }
     }
     if (state.settings.quickStatuses.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -823,24 +863,37 @@ private fun MyDay(state: AccountState, actions: AccountActions, onOpenSchedule: 
     if (editStatus) StatusEditor(state, actions, status as? UserCurrentStatus.Override) { editStatus = false }
 }
 
-/** The lit card at the top of Hoy and of a contact: a violet gradient with its own border. */
+/** The mascot peeks over the card of the current status: its head shows above the card's top edge. */
 @Composable
-private fun HeroPanel(content: @Composable ColumnScope.() -> Unit) {
-    NearCard(shape = RoundedCornerShape(24.dp), color = HeroGradient.last(), border = HeroBorder, padding = PaddingValues(0.dp)) {
-        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(HeroGradient)).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+private fun HeroStage(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth()) {
+        Image(painterResource(R.drawable.near_mascot_head), null,
+            Modifier.align(Alignment.TopEnd).padding(end = 20.dp).size(110.dp, 80.dp))
+        Box(Modifier.padding(top = 62.dp)) { content() }
     }
 }
 
-/** The icon of the current status inside two rings. */
+/** The time left of what is going on, in minutes or hours, inside a ring that fills as it passes. */
 @Composable
-private fun StatusOrb(icon: ImageVector) {
-    val primary = MaterialTheme.colorScheme.primary
-    Box(Modifier.size(64.dp).border(1.5.dp, primary.copy(alpha = .45f), CircleShape).padding(7.dp)
-        .background(primary.copy(alpha = .18f), CircleShape), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(34.dp).background(primary.copy(alpha = .9f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onPrimary)
+private fun CountdownRing(progress: Float, remainingMinutes: Long, ink: Color) {
+    val label = if (remainingMinutes >= 60) "${remainingMinutes / 60} h ${remainingMinutes % 60} min restantes" else "$remainingMinutes min restantes"
+    Box(Modifier.size(88.dp).semantics(mergeDescendants = true) { contentDescription = label }, contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(), color = ink,
+            strokeWidth = 9.dp, trackColor = ink.copy(alpha = .22f), gapSize = 0.dp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (remainingMinutes >= 60) "${remainingMinutes / 60}h${(remainingMinutes % 60).toString().padStart(2, '0')}" else remainingMinutes.toString(),
+                style = DisplayFigure, fontSize = if (remainingMinutes >= 60) 20.sp else 26.sp, lineHeight = 28.sp, color = ink)
+            if (remainingMinutes < 60) Text("min", style = MaterialTheme.typography.labelSmall, color = ink)
         }
+    }
+}
+
+/** The icon of the current status inside a ring, in the ink of its card. */
+@Composable
+private fun StatusOrb(icon: ImageVector, ink: Color, fill: Color) {
+    Box(Modifier.size(72.dp).border(2.dp, ink.copy(alpha = .35f), CircleShape).padding(8.dp)
+        .background(ink, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(26.dp), tint = fill)
     }
 }
 
@@ -1147,26 +1200,30 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
         val category = ActivityCategory.fromKey(schedule.category)
         val reprogrammed = recurring.occurrenceExceptions.containsKey(occurrence.originalDate.toString())
         ScheduleTimeRow(if (occurrence.window.start.isBefore(dayStart)) "Desde ayer" else start.format(hourFormat)) {
-            NearCard(padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 4.dp) {
+            // The whole card takes the colour of the category, or the one the person chose for it.
+            val chosen = activityColors[state.settings.options.colors[schedule.id]]
+            val fill = chosen ?: category.fillColor
+            val ink = chosen?.let(::inkOn) ?: category.onFillColor
+            FilledCard(fill, ink, shape = RoundedCornerShape(24.dp),
+                padding = PaddingValues(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 14.dp), spacing = 6.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(category.icon, null, Modifier.size(18.dp), tint = activityColors[state.settings.options.colors[schedule.id]] ?: category.accentColor)
+                        FilledIcon(category.icon, ink, fill, size = 34.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(schedule.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(schedule.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                             if (schedule.travelMinutes > 0) {
                                 if (occurrence.insufficientTravel(travels)) Text("Tiempo de traslado insuficiente",
-                                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                                 Text("Salir a las " + occurrence.window.start.minusMinutes(schedule.travelMinutes.toLong()).format(hourFormat),
-                                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    style = MaterialTheme.typography.bodySmall)
                             }
                             schedule.sourceOwnerId?.let { sourceOwner ->
                                 val sourceName = state.profiles.firstOrNull { it.id == sourceOwner }?.displayName
                                 Text(
                                     if (sourceName == null) "Horario sincronizado" else "Horario de $sourceName",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                                 if (schedule.followedCustomized) {
-                                    Text("Con ajustes personales", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Con ajustes personales", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -1212,10 +1269,12 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions) {
                         }
                     }
                     Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(schedule.timeRangeLabel(day), color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Surface(color = ink, contentColor = fill, shape = RoundedCornerShape(9.dp)) {
+                            Text(schedule.timeRangeLabel(day), Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MonoLabel)
+                        }
                         val activityDetails = listOf(category.label, schedule.modality, schedule.location)
                             .filter { it.isNotBlank() }.joinToString(" · ")
-                        Text(activityDetails, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(activityDetails, style = MaterialTheme.typography.bodyMedium)
                         if (reprogrammed || schedule.isOneOff) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (reprogrammed) StateChip("Reprogramada", FreeInk, FreeSurface, dot = false)
                             if (schedule.isOneOff) StateChip("Solo el ${occurrence.originalDate.longDate()}", FreeInk, FreeSurface, dot = false)
