@@ -115,8 +115,11 @@ const val EMAIL_RESEND_SECONDS = 60
 private const val SAVE_FAILED = "No se pudieron guardar los datos. Inténtalo de nuevo."
 private const val LOAD_FAILED = "No se pudieron cargar tus datos. Inténtalo de nuevo en unos minutos."
 
-class AccountViewModel(application: Application) : AndroidViewModel(application), AccountActions {
-    private val repository = AccountRepository()
+class AccountViewModel internal constructor(
+    application: Application,
+    private val repository: AccountRepository,
+) : AndroidViewModel(application), AccountActions {
+    constructor(application: Application) : this(application, AccountRepository())
     private val preferences = AccountSettingsRepository(application)
     private val snapshotMutex = Mutex()
     private val scheduleSync = ScheduleSyncGuard()
@@ -669,7 +672,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         // While the session still exists, so the server accepts removing this device.
         com.example.findme.push.PushTokens.unregister()
         forgetAutoPlaces()
-        repository.auth.signOut()
+        repository.signOut()
         PendingPasswordRecovery.clear(getApplication())
         _state.value = AccountState(initializing = false,
             recoveryEmailSent = _state.value.recoveryEmailSent, confirmationSentAt = _state.value.confirmationSentAt)

@@ -14,7 +14,6 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.findme.data.network.SupabaseClientProvider
 import com.example.findme.data.network.renewing
-import io.github.jan.supabase.auth.auth
 import java.util.concurrent.TimeUnit
 
 /**
@@ -26,7 +25,7 @@ class PlaceStatusWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val owner = inputData.getString(OWNER) ?: return Result.failure()
         return try {
-            val auth = SupabaseClientProvider.client.auth
+            val auth = SupabaseClientProvider.auth
             auth.awaitInitialization()
             // Signed in but the token is not renewed yet: the transition is still pending, not someone else's.
             if (auth.renewing) return if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()

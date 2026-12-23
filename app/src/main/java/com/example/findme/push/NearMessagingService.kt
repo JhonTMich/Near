@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.findme.data.local.AccountSettingsRepository
 import com.example.findme.data.network.SupabaseClientProvider
 import com.example.findme.data.network.accountId
-import io.github.jan.supabase.auth.auth
 import com.example.findme.util.NotificationHelper
 import com.example.findme.widget.GlanceWidgetWorker
 import com.example.findme.widget.WidgetStore
@@ -24,7 +23,7 @@ class NearMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         scope.launch {
-            val auth = SupabaseClientProvider.client.auth
+            val auth = SupabaseClientProvider.auth
             auth.awaitInitialization()
             if (auth.currentUserOrNull() != null) PushTokens.register(token)
         }
@@ -53,7 +52,7 @@ class NearMessagingService : FirebaseMessagingService() {
 
         suspend fun show(context: Context, data: Map<String, String>) {
             val alert = PushAlerts.from(data) ?: return
-            val auth = SupabaseClientProvider.client.auth
+            val auth = SupabaseClientProvider.auth
             auth.awaitInitialization()
             // Also while the token is being renewed: the alert only needs the cache, not the network.
             val owner = auth.accountId() ?: return
