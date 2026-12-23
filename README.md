@@ -7,7 +7,7 @@ Near te ayuda a organizar tu día y estar al tanto de tu gente. Consulta qué ti
 ## Qué puedes hacer
 
 - **Hoy.** Mira tu actividad actual, lo que viene después y tu agenda del día. Si cambias de planes, comparte un estado como «En camino a casa» y elige cuánto dura o hasta qué hora.
-- **Horario.** Organiza tus clases, turnos y actividades personales, cada semana o en una sola fecha. Mueve o cancela una actividad para un día concreto, pausa tu horario en vacaciones o feriados, e importa tus clases desde un calendario `.ics`.
+- **Horario.** Organiza tus clases, turnos y actividades personales, cada semana, en una sola fecha o solo entre dos fechas (por ejemplo, un curso los sábados de enero). Mueve o cancela una actividad para un día concreto, pausa tu horario en vacaciones o feriados, e importa tus clases desde un calendario `.ics`.
 - **Personas.** Conecta mediante un código, consulta los horarios y estados que te comparten, y envía mensajes rápidos como «¿Todo bien?». Cuando ambos comparten su horario, mira sus horas libres en común y propón un plan; si lo acepta, aparece en el horario de los dos. Pide que te avisemos cuando alguien quede libre y agrupa a tu gente, por ejemplo en «Familia».
 - **Perfil.** Elige qué avisos quieres recibir, activa recordatorios para tus actividades (como notificación o como alarma con el sonido que elijas), guarda lugares (con tu ubicación o buscando su dirección) para compartir tu estado al llegar, por ejemplo «En casa», y opcionalmente «En la calle» cuando no estás en ninguno, lleva tu asistencia a clases y turnos, y personaliza el aspecto de la app.
 - **Avisos.** Responde a un mensaje directamente desde la notificación.

@@ -109,6 +109,7 @@ import com.example.findme.domain.model.covering
 import com.example.findme.domain.model.range
 import com.example.findme.domain.model.validatePause
 import com.example.findme.domain.model.validateOneOffDate
+import com.example.findme.domain.model.validateScheduleRange
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import com.example.findme.domain.model.timeRangeLabel
@@ -1362,7 +1363,9 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions, calend
                         val activityDetails = listOf(category.label, schedule.modality, schedule.location)
                             .filter { it.isNotBlank() }.joinToString(" · ")
                         Text(activityDetails, style = MaterialTheme.typography.bodyMedium)
-                        if (reprogrammed || schedule.isOneOff) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (reprogrammed || schedule.isOneOff || schedule.hasRange) FlowRow(Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (schedule.hasRange) StateChip(schedule.rangeLabel(), FreeInk, FreeSurface, dot = false)
                             if (reprogrammed) StateChip("Reprogramada", FreeInk, FreeSurface, dot = false)
                             if (schedule.isOneOff) StateChip("Solo el ${occurrence.originalDate.longDate()}", FreeInk, FreeSurface, dot = false)
                         }
@@ -1458,6 +1461,18 @@ private fun LocalDate.longDate(): String =
     format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es")))
 
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es"))
+
+/** «Del 2 ene al 30 ene», «Desde el 2 ene», «Hasta el 30 ene». */
+private fun ScheduleDto.rangeLabel(): String {
+    val from = startsOn?.let { runCatching { LocalDate.parse(it).format(shortDate) }.getOrNull() }
+    val until = endsOn?.let { runCatching { LocalDate.parse(it).format(shortDate) }.getOrNull() }
+    return when {
+        from != null && until != null -> "Del $from al $until"
+        from != null -> "Desde el $from"
+        until != null -> "Hasta el $until"
+        else -> ""
+    }
+}
 private fun SchedulePause.endLabel(): String = range()?.second?.format(shortDate) ?: endDate
 private fun SchedulePause.rangeLabel(): String = range()?.let { (start, end) ->
     if (start == end) start.format(shortDate) else "${start.format(shortDate)} al ${end.format(shortDate)}"
@@ -1739,6 +1754,10 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     var modality by rememberSaveable { mutableStateOf(initial?.modality ?: "presencial") }
     var travelMinutes by rememberSaveable { mutableIntStateOf(initial?.travelMinutes ?: 0) }
     var recurrence by rememberSaveable { mutableIntStateOf(initial?.cycleWeek ?: 0) }
+    // The dates a weekly activity runs between; null leaves that end open.
+    var startsOn by rememberSaveable { mutableStateOf(initial?.startsOn) }
+    var endsOn by rememberSaveable { mutableStateOf(initial?.endsOn) }
+    var pickingRange by rememberSaveable { mutableStateOf<String?>(null) }
     val activityTravel = if (modality == "presencial" && existing?.sourceId == null) travelMinutes else 0
     var submitted by rememberSaveable { mutableStateOf(false) }
     val activities = if (once) listOf(ScheduleDto(
@@ -1750,10 +1769,12 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         val id = editingId ?: UUID.nameUUIDFromBytes("$draftId:$day".toByteArray(Charsets.UTF_8)).toString()
         ScheduleDto(id = id, dayOfWeek = day, startTime = start.trim(), endTime = end.trim(),
             title = title.trim(), location = location.trim(), category = category, modality = modality,
-            endsNextDay = endsNextDay, travelMinutes = activityTravel, cycleWeek = recurrence)
+            endsNextDay = endsNextDay, travelMinutes = activityTravel, cycleWeek = recurrence,
+            startsOn = startsOn, endsOn = endsOn)
     }
     // Problems are only reported after a save attempt, so editing never flashes errors mid-way.
-    val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día." else null)
+    val invalid = (if (once) validateOneOffDate(onceDate, today) else if (selectedDays.isEmpty()) "Elige al menos un día."
+        else validateScheduleRange(startsOn, endsOn))
         ?: validateSchedule(activities.first().dayOfWeek, start, end, title, endsNextDay)
     val owner = state.profile
     val planConflict = if (invalid == null && owner != null) {
@@ -1762,7 +1783,7 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
     val problem = invalid ?: planConflict?.let { "Esta actividad coincide con el plan «" + it.title + "»." }
         ?: activities.firstNotNullOfOrNull { findScheduleConflict(state.schedules, it) }?.conflictMessage()
     var changingPlan by remember { mutableStateOf<PlanProposal?>(null) }
-    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence) {
+    var showProblem by remember(title, start, end, endsNextDay, selectedDays, category, modality, once, onceText, travelMinutes, recurrence, startsOn, endsOn) {
         mutableStateOf(false)
     }
     LaunchedEffect(state.busy, state.savedScheduleDraftId) {
@@ -1781,6 +1802,25 @@ private fun ScheduleEditor(existing: ScheduleDto?, initialDay: Int, initialDate:
         if (!once && existing?.sourceId == null) {
             ScheduleChoice("Repetición", (0..2).toList(), recurrence, { recurrence = it }) {
                 when (it) { 1 -> "Solo semanas A"; 2 -> "Solo semanas B"; else -> "Cada semana" }
+            }
+            // For something that only lasts a while: a course in January, a summer shift.
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SelectField("Desde", startsOn?.let { LocalDate.parse(it).format(shortDate) } ?: "Siempre",
+                    onClick = { pickingRange = "from" }, modifier = Modifier.weight(1f),
+                    expanded = pickingRange == "from", trailing = Icons.Default.Event)
+                SelectField("Hasta", endsOn?.let { LocalDate.parse(it).format(shortDate) } ?: "Sin fecha de fin",
+                    onClick = { pickingRange = "until" }, modifier = Modifier.weight(1f),
+                    expanded = pickingRange == "until", trailing = Icons.Default.Event)
+            }
+            if (startsOn != null || endsOn != null) TextButton(onClick = { startsOn = null; endsOn = null }, enabled = !state.busy) {
+                Text("Quitar fechas: repetir siempre")
+            }
+        }
+        pickingRange?.let { which ->
+            val chosen = (if (which == "from") startsOn else endsOn)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            SingleDatePicker(chosen ?: today, today.minusDays(366), today.plusDays(1096), dismiss = { pickingRange = null }) { picked ->
+                if (which == "from") startsOn = picked.toString() else endsOn = picked.toString()
+                pickingRange = null
             }
         }
         if (pickingDate) SingleDatePicker(onceDate, today, today.plusDays(366), dismiss = { pickingDate = false }) {

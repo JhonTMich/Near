@@ -99,6 +99,7 @@ jobs:
           node scripts/test_schedule_follow_push.mjs
           node scripts/test_schedule_pauses.mjs
           node scripts/test_one_off_activities.mjs
+          node scripts/test_date_range_activities.mjs
           node scripts/test_free_alerts.mjs
           node scripts/test_plan_proposals.mjs
           node scripts/test_plan_cancellation.mjs

@@ -33,7 +33,26 @@ fun cycleWeek(date: LocalDate): Int {
     return (Math.floorMod(Math.floorDiv(days, 7L), 2L) + 1).toInt()
 }
 
-internal fun ScheduleDto.repeatsInWeek(date: LocalDate): Boolean = cycleWeek == 0 || cycleWeek == cycleWeek(date)
+internal fun ScheduleDto.repeatsInWeek(date: LocalDate): Boolean =
+    (cycleWeek == 0 || cycleWeek == cycleWeek(date)) && runsOn(date)
+
+/** Whether [date] is one of the dates a weekly activity runs between. ISO dates compare as text. */
+internal fun ScheduleDto.runsOn(date: LocalDate): Boolean {
+    val day = date.toString()
+    val first = startsOn
+    val last = endsOn
+    return (first == null || day >= first) && (last == null || day <= last)
+}
+
+/** Two series can only clash if there is a date both of them run on. */
+private fun ScheduleDto.datesMeet(other: ScheduleDto): Boolean {
+    val first = startsOn
+    val last = endsOn
+    val otherFirst = other.startsOn
+    val otherLast = other.endsOn
+    return (last == null || otherFirst == null || otherFirst <= last) &&
+        (otherLast == null || first == null || first <= otherLast)
+}
 
 private fun ScheduleDto.weeklySpans(): List<WeeklySpan> =
     (1..2).filter { cycleWeek == 0 || cycleWeek == it }.flatMap { week ->
@@ -46,7 +65,7 @@ private fun ScheduleDto.weeklySpans(): List<WeeklySpan> =
     }
 
 internal fun ScheduleDto.overlaps(other: ScheduleDto): Boolean =
-    weeklySpans().any { span -> other.weeklySpans().any(span::overlaps) }
+    datesMeet(other) && weeklySpans().any { span -> other.weeklySpans().any(span::overlaps) }
 
 data class ScheduleWindow(val start: ZonedDateTime, val end: ZonedDateTime)
 
