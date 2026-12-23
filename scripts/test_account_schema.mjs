@@ -76,6 +76,18 @@ try {
   await check(!(await attempt(key('a4'), key('a3'))), 'A noisy client is blocked for every account');
   for (let i = 0; i < 50; i++) await check(await attempt(key('a5'), key('a6', i)), 'An account accepts fifty distributed attempts');
   await check(!(await attempt(key('a5'), key('a7'))), 'Distributed guessing against one account is capped');
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL('../supabase/migrations/20261223120000_limite_de_login_por_cliente_y_hora.sql', import.meta.url), 'utf8'));
+  await db.exec('set role service_role');
+  // One address keeps guessing for an hour: its five-minute window is renewed between rounds.
+  for (let round = 0; round < 7; round++) {
+    await db.exec(`update private.username_login_limits set expires_at=now()-interval '1 minute' where key like 'pair:%' or key like 'client:%'`);
+    for (let i = 0; i < 8; i++) await attempt(key('b1'), key('b2'));
+  }
+  const spent = (await db.query(`select attempts from private.username_login_limits where key = 'user:${key('b1')}'`)).rows[0].attempts;
+  await check(spent === 10, 'One client spends at most ten of an account hourly attempts');
+  await check(!(await attempt(key('b1'), key('b2'))), 'That client stays blocked for the hour');
+  await check(await attempt(key('b1'), key('b3')), 'The account owner can still sign in from another client');
   await denied(`select public.consume_username_login_attempt('${key('a8')}', 'not-a-hash')`, 'Client key syntax is enforced');
   await asUser(b);
   await denied(`select public.consume_username_login_attempt('${key('a8')}', '${key('a9')}')`, 'Clients still cannot call the limiter');
