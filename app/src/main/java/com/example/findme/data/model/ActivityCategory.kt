@@ -11,6 +11,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.findme.ui.theme.AccentFree
 import com.example.findme.ui.theme.AccentUniversity
 import com.example.findme.ui.theme.AccentWork
+import com.example.findme.ui.theme.FillMint
+import com.example.findme.ui.theme.FillPeach
+import com.example.findme.ui.theme.FillViolet
+import com.example.findme.ui.theme.OnFillMint
+import com.example.findme.ui.theme.OnFillPeach
+import com.example.findme.ui.theme.OnFillViolet
 
 enum class ActivityCategory(
     val key: String,
@@ -39,6 +45,22 @@ enum class ActivityCategory(
             UNIVERSITY -> AccentUniversity
             WORK -> AccentWork
             FREE -> AccentFree
+        }
+
+    /** The solid colour of a card of this category: violet for classes, peach for work, mint for the rest. */
+    val fillColor: Color
+        @Composable @ReadOnlyComposable get() = when (this) {
+            UNIVERSITY -> FillViolet
+            WORK -> FillPeach
+            FREE -> FillMint
+        }
+
+    /** The ink that reads on [fillColor]. */
+    val onFillColor: Color
+        @Composable @ReadOnlyComposable get() = when (this) {
+            UNIVERSITY -> OnFillViolet
+            WORK -> OnFillPeach
+            FREE -> OnFillMint
         }
 
     companion object {
