@@ -395,9 +395,9 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun SectionHeading(icon: ImageVector, title: String, subtitle: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconBubble(icon)
+        FilledIcon(icon, FillViolet, OnFillViolet)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             subtitle?.let { Text(it, color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
         }
     }
@@ -3356,30 +3356,28 @@ private fun AttendanceRow(summary: com.example.findme.attendance.Attendance.Summ
 /** Avatar, name and handle at the top of the profile, with a single entry point to edit them. */
 @Composable
 private fun ProfileHeader(profile: AccountProfile, enabled: Boolean, onEdit: () -> Unit) {
-    Panel {
+    FilledCard(AccentContainer, TextPrimary, shape = RoundedCornerShape(30.dp), padding = PaddingValues(20.dp), spacing = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ProfileAvatar(profile.displayName, Modifier.size(58.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(profile.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ProfileAvatar(profile.displayName, Modifier.size(72.dp), fill = FillViolet, ink = OnFillViolet)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(profile.displayName, style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                 profile.username?.let { Text("@$it", color = TextSecondary, style = MonoLabel) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = TextMuted)
-                    Text(profile.timezone, color = TextMuted, style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = TextSecondary)
+                    Text(profile.timezone, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
-        OutlinedButton(onClick = onEdit, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Editar perfil")
-        }
+        InkButton("Editar perfil", TextPrimary, AccentContainer, Modifier.fillMaxWidth(), enabled = enabled,
+            icon = Icons.Default.Edit, onClick = onEdit)
     }
 }
 
 /** Small uppercase label that groups the settings cards below it. */
 @Composable
 private fun SettingsGroupLabel(text: String) {
-    Text(text.uppercase(), Modifier.padding(start = 4.dp, top = 6.dp), color = TextMuted,
-        style = MaterialTheme.typography.labelMedium, letterSpacing = 1.2.sp)
+    Text(text, Modifier.padding(start = 4.dp, top = 6.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
 }
 
 @Composable
@@ -3456,8 +3454,9 @@ private fun SettingsRow(icon: ImageVector, label: String, enabled: Boolean = tru
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (tint == TextPrimary && enabled) TextSecondary else color)
-        Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyLarge)
+        if (tint == TextPrimary) FilledIcon(icon, AccentContainer, if (enabled) MaterialTheme.colorScheme.primary else TextMuted, size = 36.dp)
+        else FilledIcon(icon, FillRose, OnFillRose, size = 36.dp)
+        Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = TextMuted)
     }
 }
