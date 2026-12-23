@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 // Soft night-blue palette taken from the Near icon: the night-blue ledge as background, slate-blue
 // cards, the mascot's cream as ink and the icon's sky blue (lightened) as the main accent.
@@ -33,6 +34,15 @@ data class NearPalette(
     val heroBorder: Color,
     /** Light cards float on a soft shadow; dark ones only need their border. */
     val isLight: Boolean,
+    /**
+     * Solid fills for the cards that carry a category or a state, each with the ink that reads on it:
+     * violet for university and the current activity, peach for work and alarms, mint for free time and
+     * rose for someone who is busy.
+     */
+    val fillViolet: Color, val onFillViolet: Color,
+    val fillPeach: Color, val onFillPeach: Color,
+    val fillMint: Color, val onFillMint: Color,
+    val fillRose: Color, val onFillRose: Color,
 )
 
 val DarkPalette = NearPalette(
@@ -47,6 +57,10 @@ val DarkPalette = NearPalette(
     freeSurface = Color(0xFFCDEFD1), busySurface = Color(0xFFFFD7DD), busyInk = Color(0xFFC42B46),
     freeInk = Color(0xFF1C6232), bar = Color(0xFF1A1724), glow = Color(0xFF3A2A66),
     heroBorder = Color(0xFF51437E), isLight = false,
+    fillViolet = Color(0xFFC8B5FF), onFillViolet = Color(0xFF1B1433),
+    fillPeach = Color(0xFFF0C48E), onFillPeach = Color(0xFF3A2408),
+    fillMint = Color(0xFF9BE3A8), onFillMint = Color(0xFF0E2B17),
+    fillRose = Color(0xFFFFB3C0), onFillRose = Color(0xFF3D0E1A),
 )
 
 val LightPalette = NearPalette(
@@ -61,6 +75,10 @@ val LightPalette = NearPalette(
     freeSurface = Color(0xFFE0F4E1), busySurface = Color(0xFFFDE1E5), busyInk = Color(0xFFC42B46),
     freeInk = Color(0xFF256B34), bar = Color(0xFFFBFAFF), glow = Color(0xFFE4DAFC),
     heroBorder = Color(0xFFD8CCF6), isLight = true,
+    fillViolet = Color(0xFF5B3FD1), onFillViolet = Color(0xFFFFFFFF),
+    fillPeach = Color(0xFFFBE9D0), onFillPeach = Color(0xFF6B3D0C),
+    fillMint = Color(0xFFDDF3DF), onFillMint = Color(0xFF1F5A2C),
+    fillRose = Color(0xFFF9C6CF), onFillRose = Color(0xFF8A1830),
 )
 
 val LocalNearPalette = staticCompositionLocalOf { DarkPalette }
@@ -101,3 +119,15 @@ val BarBg: Color @Composable @ReadOnlyComposable get() = palette.bar
 val BackdropGlow: Color @Composable @ReadOnlyComposable get() = palette.glow
 val HeroBorder: Color @Composable @ReadOnlyComposable get() = palette.heroBorder
 val IsLightTheme: Boolean @Composable @ReadOnlyComposable get() = palette.isLight
+
+val FillViolet: Color @Composable @ReadOnlyComposable get() = palette.fillViolet
+val OnFillViolet: Color @Composable @ReadOnlyComposable get() = palette.onFillViolet
+val FillPeach: Color @Composable @ReadOnlyComposable get() = palette.fillPeach
+val OnFillPeach: Color @Composable @ReadOnlyComposable get() = palette.onFillPeach
+val FillMint: Color @Composable @ReadOnlyComposable get() = palette.fillMint
+val OnFillMint: Color @Composable @ReadOnlyComposable get() = palette.onFillMint
+val FillRose: Color @Composable @ReadOnlyComposable get() = palette.fillRose
+val OnFillRose: Color @Composable @ReadOnlyComposable get() = palette.onFillRose
+
+/** Dark or light ink for a fill outside the palette, such as a colour the person chose for an activity. */
+fun inkOn(fill: Color): Color = if (fill.luminance() > .45f) Color(0xFF1B1433) else Color.White
