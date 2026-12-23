@@ -1,6 +1,16 @@
 package com.example.findme.ui.screen.account
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import com.example.findme.ui.theme.CardBg
+import com.example.findme.ui.theme.CardBorder
+import com.example.findme.ui.theme.FillMint
+import com.example.findme.ui.theme.FillRose
+import com.example.findme.ui.theme.FillViolet
+import com.example.findme.ui.theme.OnFillMint
+import com.example.findme.ui.theme.OnFillRose
+import com.example.findme.ui.theme.OnFillViolet
+import com.example.findme.ui.theme.TextPrimary
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,7 +73,7 @@ internal fun TodayPeopleStatus(
 
 @Composable
 private fun TodayPerson(name: String, status: UserCurrentStatus, enabled: Boolean, onClick: () -> Unit) {
-    val tileWidth = 84.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val tileWidth = 96.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val (label, ink, bubble) = when (status) {
         is UserCurrentStatus.FreeTime -> Triple("Libre", FreeInk, FreeSurface)
         is UserCurrentStatus.InClass -> {
@@ -77,22 +87,31 @@ private fun TodayPerson(name: String, status: UserCurrentStatus, enabled: Boolea
         is UserCurrentStatus.Override -> Triple(status.customLocation, MaterialTheme.colorScheme.primary, AccentContainer)
         is UserCurrentStatus.Error, is UserCurrentStatus.Loading -> Triple("Sin estado", TextSecondary, InnerBg)
     }
+    // A tile per person: the avatar takes the colour of what they are doing, the pill says it.
+    val fill = when (status) {
+        is UserCurrentStatus.FreeTime -> FillMint
+        is UserCurrentStatus.InClass -> FillRose
+        is UserCurrentStatus.Override -> FillViolet
+        else -> null
+    }
+    val avatarInk = when (status) {
+        is UserCurrentStatus.FreeTime -> OnFillMint
+        is UserCurrentStatus.InClass -> OnFillRose
+        is UserCurrentStatus.Override -> OnFillViolet
+        else -> null
+    }
+    val shape = RoundedCornerShape(20.dp)
     Column(
-        Modifier.width(tileWidth).clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        Modifier.width(tileWidth).clip(shape).background(CardBg).border(1.dp, CardBorder, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        ProfileAvatar(name, Modifier.size(40.dp).clearAndSetSemantics {}, fill = fill, ink = avatarInk)
+        Text(name, color = TextPrimary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(label, color = ink, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.background(bubble, CircleShape).padding(horizontal = 8.dp, vertical = 4.dp))
-        Box(Modifier.fillMaxWidth().height(38.dp)) {
-            ProfileAvatar(name, Modifier.align(Alignment.Center).size(34.dp).clearAndSetSemantics {})
-            Column(Modifier.align(Alignment.TopCenter).offset(x = 17.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Box(Modifier.size(6.dp).background(bubble, CircleShape))
-                Box(Modifier.size(4.dp).background(bubble, CircleShape))
-            }
-        }
-        Text(name, color = TextSecondary, style = MaterialTheme.typography.labelSmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

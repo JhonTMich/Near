@@ -626,19 +626,10 @@ private fun TodayHeading(state: AccountState, now: ZonedDateTime, onOpenPerson: 
         PageHeading("", "Hoy", date)
         return
     }
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth >= 320.dp && fontScale <= 1.25f) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PageHeading("", "Hoy", date, modifier = Modifier.weight(1f))
-                TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.weight(1.15f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PageHeading("", "Hoy", date)
-                TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.fillMaxWidth())
-            }
-        }
+    // The people go under the title across the whole width, one tile each.
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PageHeading("", "Hoy", date)
+        TodayPeopleStatus(people, state, now.toInstant(), onOpenPerson, Modifier.fillMaxWidth())
     }
 }
 
@@ -1081,9 +1072,9 @@ private fun StatusEditor(state: AccountState, actions: AccountActions, current: 
 }
 
 @Composable
-private fun ProtectedTimeButton(state: AccountState, actions: AccountActions) {
+private fun ProtectedTimeButton(state: AccountState, actions: AccountActions, modifier: Modifier = Modifier) {
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("Tiempo libre protegido") }
+    ToolTile(Icons.Default.Shield, "Tiempo libre protegido", FillPeach, OnFillPeach, modifier = modifier) { open = true }
     if (!open) return
 
     val draftId = rememberSaveable { UUID.randomUUID().toString() }
@@ -1192,7 +1183,6 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions, calend
     if (showCalendarSettings) Sheet({ showCalendarSettings = false }, "Google Calendar") {
         GoogleCalendarSettings(calendar)
     }
-    ProtectedTimeButton(state, actions)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { weekOffset-- }, enabled = weekOffset > -52) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Semana anterior")
@@ -1419,8 +1409,16 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions, calend
             }
         }
     }
-    SchedulePausesPanel(state, today, onAdd = { pausing = true }, onDelete = { pendingPauseDelete = it })
-    CalendarImportPanel(state, actions, zone, today)
+    // What else can be done with the schedule, side by side.
+    var importProblem by remember { mutableStateOf<String?>(null) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ToolTile(Icons.Default.BeachAccess, "Pausar mi horario", FillMint, OnFillMint, enabled = !state.busy,
+            modifier = Modifier.weight(1f)) { pausing = true }
+        CalendarImportPanel(state, actions, zone, today, Modifier.weight(1f)) { importProblem = it }
+        ProtectedTimeButton(state, actions, Modifier.weight(1f))
+    }
+    importProblem?.let { FormProblem(it) }
+    SchedulePausesPanel(state, today, onDelete = { pendingPauseDelete = it })
     oneOff?.let { (id, original) ->
         state.schedules.find { it.id == id }?.let { schedule ->
             ScheduleOccurrenceEditor(schedule, original, today, state, actions) { oneOff = null }
@@ -1480,11 +1478,11 @@ private fun SchedulePause.rangeLabel(): String = range()?.let { (start, end) ->
 
 /** Opens a calendar file (.ics) and lets the person choose what to add before anything is saved. */
 @Composable
-private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zone: ZoneId, today: LocalDate) {
+private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zone: ZoneId, today: LocalDate,
+    modifier: Modifier = Modifier, onProblem: (String?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<com.example.findme.domain.model.IcsResult?>(null) }
-    var failed by remember { mutableStateOf<String?>(null) }
     val open = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -1505,20 +1503,14 @@ private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zo
                     }
                 }.getOrNull()
             }
-            if (text == null) { failed = "No se pudo leer el archivo. Elige un calendario .ics de menos de 1 MB."; return@launch }
+            if (text == null) { onProblem("No se pudo leer el archivo. Elige un calendario .ics de menos de 1 MB."); return@launch }
             val parsed = com.example.findme.domain.model.IcsImport.parse(text, zone, today)
-            if (parsed.candidates.isEmpty()) failed = "El archivo no tiene eventos con hora que Near pueda añadir."
-            else { failed = null; result = parsed }
+            if (parsed.candidates.isEmpty()) onProblem("El archivo no tiene eventos con hora que Near pueda añadir.")
+            else { onProblem(null); result = parsed }
         }
     }
-    Panel {
-        SectionHeading(Icons.Default.UploadFile, "Importar un calendario",
-            "Desde un archivo .ics de Google Calendar, Outlook o el portal de tu universidad.")
-        failed?.let { FormProblem(it) }
-        OutlinedButton(onClick = { open.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/octet-stream", "text/plain")) },
-            enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.UploadFile, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Elegir archivo .ics")
-        }
+    ToolTile(Icons.Default.UploadFile, "Importar un calendario .ics", FillViolet, OnFillViolet, enabled = !state.busy, modifier = modifier) {
+        open.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/octet-stream", "text/plain"))
     }
     result?.let { parsed -> CalendarImportSheet(parsed, state, actions) { result = null } }
 }
@@ -1567,20 +1559,21 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
 
 /** Upcoming pauses, with the way to add one. Past pauses are not shown. */
 @Composable
-private fun SchedulePausesPanel(state: AccountState, today: LocalDate, onAdd: () -> Unit, onDelete: (SchedulePause) -> Unit) {
+/** The pauses still to come; a new one is added from the tile above. */
+private fun SchedulePausesPanel(state: AccountState, today: LocalDate, onDelete: (SchedulePause) -> Unit) {
     val upcoming = state.pauses.filter { it.userId == state.profile?.id && it.range()?.second?.isBefore(today) == false }
         .sortedBy { it.startDate }
+    if (upcoming.isEmpty()) return
     NearCard(padding = PaddingValues(0.dp), spacing = 0.dp) {
-        Row(Modifier.fillMaxWidth().clickable(enabled = !state.busy, onClickLabel = "Pausar mi horario", onClick = onAdd)
-            .padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconBubble(Icons.Default.BeachAccess)
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledIcon(Icons.Default.BeachAccess, FillMint, OnFillMint)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Pausas del horario", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text("Vacaciones, feriados o semanas sin clases.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Pausar mi horario", tint = TextSecondary)
         }
-        if (upcoming.isNotEmpty()) Column(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
           HorizontalDivider(color = CardBorder, modifier = Modifier.padding(end = 8.dp, bottom = 4.dp))
           upcoming.forEach { pause ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2604,7 +2597,10 @@ private fun PlansPanel(state: AccountState, actions: AccountActions) {
             val other = name(if (received) plan.senderId else plan.recipientId)
             Surface(shape = RoundedCornerShape(16.dp), color = CardBg, border = BorderStroke(1.dp, CardBorder)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(plan.title, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        runCatching { Instant.parse(plan.startsAt).atZone(zone).toLocalDate() }.getOrNull()?.let { DateBlock(it) }
+                        Text(plan.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
                     Text(Plans.whenText(plan.startsAt, plan.endsAt, zone).replaceFirstChar(Char::titlecase),
                         color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     if (plan.location.isNotBlank()) Text(plan.location, color = TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -2850,7 +2846,10 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
     var accountSheet by remember { mutableStateOf<AccountSheet?>(null) }
     PageHeading("", "Perfil y ajustes", "")
     state.profile?.let { profile ->
-        ProfileHeader(profile, enabled = !state.busy) { accountSheet = AccountSheet.Profile }
+        ProfileHeader(profile, enabled = !state.busy, stats = listOf(
+            state.schedules.count { it.userId == profile.id }.toString() to "Actividades",
+            state.connections.size.toString() to "Personas",
+            state.autoPlaces.size.toString() to "Lugares")) { accountSheet = AccountSheet.Profile }
     }
     SettingsGroupLabel("Preferencias")
     Panel {
@@ -2858,9 +2857,20 @@ private fun AccountProfilePanel(state: AccountState, actions: AccountActions, up
         Surface(shape = RoundedCornerShape(16.dp), color = AppBackground.copy(alpha = .35f), border = BorderStroke(1.dp, CardBorder)) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusLine(if (nearAlerts) "Near · Hay avisos activados" else "Near · Todos los avisos desactivados", nearAlerts)
-                StatusLine(if (notificationsAllowed) "Android · Permite las notificaciones" else "Android · Bloquea las notificaciones",
-                    notificationsAllowed, problem = !notificationsAllowed)
+                // When nothing is in the way, one line says so; otherwise each side shows what is wrong.
+                if (nearAlerts && notificationsAllowed && silencedChannels.isEmpty()) Row(
+                    Modifier.fillMaxWidth().padding(end = 4.dp).background(SkyContainer, RoundedCornerShape(14.dp)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledIcon(Icons.Default.Check, FillMint, OnFillMint, size = 34.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("Los avisos llegan bien", style = MaterialTheme.typography.titleSmall)
+                        Text("Near y Android permiten las notificaciones.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                } else {
+                    StatusLine(if (nearAlerts) "Near · Hay avisos activados" else "Near · Todos los avisos desactivados", nearAlerts)
+                    StatusLine(if (notificationsAllowed) "Android · Permite las notificaciones" else "Android · Bloquea las notificaciones",
+                        notificationsAllowed, problem = !notificationsAllowed)
+                }
                 if (notificationsAllowed) silencedChannels.forEach { channel ->
                     SettingsRow(Icons.Default.NotificationsOff, "Android silenció: ${channel.title}", tint = MaterialTheme.colorScheme.error) {
                         context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
@@ -3506,7 +3516,7 @@ private fun AttendanceRow(summary: com.example.findme.attendance.Attendance.Summ
 
 /** Avatar, name and handle at the top of the profile, with a single entry point to edit them. */
 @Composable
-private fun ProfileHeader(profile: AccountProfile, enabled: Boolean, onEdit: () -> Unit) {
+private fun ProfileHeader(profile: AccountProfile, enabled: Boolean, stats: List<Pair<String, String>> = emptyList(), onEdit: () -> Unit) {
     FilledCard(AccentContainer, TextPrimary, shape = RoundedCornerShape(30.dp), padding = PaddingValues(20.dp), spacing = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             ProfileAvatar(profile.displayName, Modifier.size(72.dp), fill = FillViolet, ink = OnFillViolet)
@@ -3517,6 +3527,15 @@ private fun ProfileHeader(profile: AccountProfile, enabled: Boolean, onEdit: () 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = TextSecondary)
                     Text(profile.timezone, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        if (stats.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            stats.forEach { (value, label) ->
+                Column(Modifier.weight(1f).background(AppBackground.copy(alpha = .4f), RoundedCornerShape(18.dp)).padding(12.dp)) {
+                    Text(value, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = TextSecondary, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -3686,6 +3705,32 @@ private fun CardAction(icon: ImageVector, label: String, enabled: Boolean, modif
         Icon(icon, null, Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** One of the things that can be done from a screen, as a tile with its icon on a colour. */
+@Composable
+private fun ToolTile(icon: ImageVector, label: String, fill: Color, ink: Color, modifier: Modifier = Modifier,
+    enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 112.dp), shape = RoundedCornerShape(22.dp),
+        color = CardBg, contentColor = TextPrimary, border = BorderStroke(1.dp, CardBorder),
+        shadowElevation = if (IsLightTheme) 6.dp else 0.dp) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledIcon(icon, fill, ink, size = 36.dp)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The day of a plan as a calendar leaf: the weekday on a violet band over the number. */
+@Composable
+private fun DateBlock(date: LocalDate) {
+    Column(Modifier.width(52.dp).clip(RoundedCornerShape(14.dp)).background(InnerBg), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(date.format(DateTimeFormatter.ofPattern("EEE", Locale.forLanguageTag("es"))).take(3).uppercase(),
+            Modifier.fillMaxWidth().background(FillViolet).padding(vertical = 2.dp), color = OnFillViolet,
+            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+        Text(date.dayOfMonth.toString(), Modifier.padding(vertical = 3.dp), style = MaterialTheme.typography.headlineSmall)
     }
 }
 

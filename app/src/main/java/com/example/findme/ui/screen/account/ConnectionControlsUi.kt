@@ -26,6 +26,8 @@ import com.example.findme.ui.components.FieldShape
 import com.example.findme.ui.components.nearTextFieldColors
 import com.example.findme.ui.components.nearSwitchColors
 import com.example.findme.ui.theme.AppBackground
+import com.example.findme.ui.theme.FillPeach
+import com.example.findme.ui.theme.OnFillPeach
 import com.example.findme.ui.theme.AppSurface
 import com.example.findme.ui.theme.CardBorder
 import com.example.findme.ui.theme.TextMuted
@@ -39,25 +41,30 @@ import java.util.Locale
 @Composable
 internal fun ReceivedSignalItem(signal: ConnectionSignal, sender: String, busy: Boolean, actions: AccountActions) {
     val unread = signal.readAt == null
-    Surface(shape = RoundedCornerShape(16.dp),
-        color = if (unread) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f) else AppBackground.copy(alpha = .3f),
-        border = BorderStroke(1.dp, if (unread) MaterialTheme.colorScheme.primary.copy(alpha = .35f) else CardBorder)) {
+    // A message nobody has read yet is a peach card with the words set large; once read it goes quiet.
+    val ink = if (unread) OnFillPeach else LocalContentColor.current
+    Surface(shape = RoundedCornerShape(22.dp),
+        color = if (unread) FillPeach else AppBackground.copy(alpha = .3f), contentColor = ink,
+        border = if (unread) null else BorderStroke(1.dp, CardBorder)) {
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(if (unread) "$sender · Nuevo" else sender, color = MaterialTheme.colorScheme.primary,
+        Text(if (unread) "$sender · Nuevo" else sender, color = if (unread) ink else MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelMedium, fontWeight = if (unread) FontWeight.Bold else null)
-        Text(signal.message, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.SemiBold else null)
+        Text(signal.message, style = if (unread) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,
+            fontWeight = if (unread) FontWeight.Bold else null)
         signal.createdAt?.let { timestamp ->
             runCatching {
                 Instant.parse(timestamp).atZone(ZoneId.systemDefault())
                     .format(DateTimeFormatter.ofPattern("HH:mm · d MMM", Locale.forLanguageTag("es")))
-            }.getOrNull()?.let { Text(it, color = TextMuted, style = MaterialTheme.typography.labelSmall) }
+            }.getOrNull()?.let { Text(it, color = if (unread) ink else TextMuted, style = MaterialTheme.typography.labelSmall) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (unread) TextButton(onClick = { actions.markSignalRead(signal.id) }, enabled = !busy) {
+            if (unread) TextButton(onClick = { actions.markSignalRead(signal.id) }, enabled = !busy,
+                colors = ButtonDefaults.textButtonColors(contentColor = ink)) {
                 Icon(Icons.Default.DoneAll, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Marcar como leído")
             }
             TextButton(onClick = { actions.deleteSignal(signal.id) }, enabled = !busy) {
-                Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp), tint = TextMuted); Spacer(Modifier.width(6.dp)); Text("Borrar", color = TextMuted)
+                Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp), tint = if (unread) ink else TextMuted)
+                Spacer(Modifier.width(6.dp)); Text("Borrar", color = if (unread) ink else TextMuted)
             }
         }
     }
