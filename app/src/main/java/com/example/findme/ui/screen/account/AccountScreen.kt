@@ -964,7 +964,7 @@ private fun DayStrip(schedules: List<ScheduleDto>, zone: ZoneId) {
                 taken -> BusyInk
                 else -> free
             }
-            Box(Modifier.weight(1f).height(4.dp).background(color, CircleShape))
+            Box(Modifier.weight(1f).height(8.dp).background(color, CircleShape))
         }
     }
 }
@@ -1975,8 +1975,9 @@ private fun People(state: AccountState, actions: AccountActions) {
             ChoiceChip("Grupo", false, onClick = { editingGroup = null; groupEditor = true }, enabled = !state.busy,
                 leading = { Icon(Icons.Default.GroupAdd, null, Modifier.size(18.dp)) })
         }
-        if (selectedGroup == null) NearCard(padding = PaddingValues(0.dp), spacing = 0.dp) {
-            people.forEachIndexed { index, person ->
+        // One card per person; the avatar takes the colour of what they are doing.
+        if (selectedGroup == null) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            people.forEachIndexed { _, person ->
                 key(person.id) {
                     val schedules = state.othersSchedules.filter { it.userId == person.id }
                     val status = if (state.selectedPerson?.id == person.id) contactStatus(person, state)
@@ -1990,12 +1991,26 @@ private fun People(state: AccountState, actions: AccountActions) {
                         is UserCurrentStatus.Loading -> Triple("Consultando…", TextSecondary, InnerBg)
                     }
                     val label = listOfNotNull(shown, status.place).joinToString(" · ")
-                    if (index > 0) HorizontalDivider(color = CardBorder)
-                    Row(Modifier.fillMaxWidth().selectable(selected = state.selectedPerson?.id == person.id,
+                    val avatarFill = when (status) {
+                        is UserCurrentStatus.FreeTime -> FillMint
+                        is UserCurrentStatus.InClass -> FillRose
+                        is UserCurrentStatus.Override -> FillViolet
+                        else -> null
+                    }
+                    val avatarInk = when (status) {
+                        is UserCurrentStatus.FreeTime -> OnFillMint
+                        is UserCurrentStatus.InClass -> OnFillRose
+                        is UserCurrentStatus.Override -> OnFillViolet
+                        else -> null
+                    }
+                    val picked = state.selectedPerson?.id == person.id
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBg)
+                        .border(if (picked) 2.dp else 1.dp, if (picked) MaterialTheme.colorScheme.primary else CardBorder, RoundedCornerShape(24.dp))
+                        .selectable(selected = picked,
                         enabled = !state.busy, role = Role.RadioButton, onClick = { actions.selectPerson(person) })
                         .padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ProfileAvatar(controls.nameOf(person), Modifier.size(44.dp))
+                        ProfileAvatar(controls.nameOf(person), Modifier.size(48.dp), fill = avatarFill, ink = avatarInk)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(controls.nameOf(person), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
@@ -2022,7 +2037,8 @@ private fun People(state: AccountState, actions: AccountActions) {
             }
         }
     }
-    OutlinedButton(onClick = { connect = true }, modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(onClick = { connect = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(2.dp, HeroBorder)) {
         Icon(Icons.Default.PersonAddAlt, null, Modifier.size(19.dp))
         Spacer(Modifier.width(8.dp))
         Text("Conectar con alguien")
@@ -2050,11 +2066,10 @@ private fun People(state: AccountState, actions: AccountActions) {
             val busy = current is UserCurrentStatus.InClass ||
                 (current is UserCurrentStatus.Override && !current.customLocation.trim().equals("Disponible", ignoreCase = true))
             val watching = state.freeAlerts.any { it.targetId == person.id }
-            Surface(shape = CardShape, color = FreeSurface, contentColor = FreeInk, border = BorderStroke(1.dp, FreeInk.copy(alpha = .18f))) {
+            Surface(shape = RoundedCornerShape(28.dp), color = FillMint, contentColor = OnFillMint) {
                 Row(Modifier.fillMaxWidth().clickable { showAvailability = true }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(38.dp).background(FreeInk.copy(alpha = .12f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center) { Icon(Icons.Default.EventAvailable, null, Modifier.size(19.dp)) }
+                    FilledIcon(Icons.Default.EventAvailable, OnFillMint, FillMint)
                     Column(Modifier.weight(1f)) {
                         Text("Horas libres en común", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("Ver disponibilidad con ${person.displayName}", style = MaterialTheme.typography.bodySmall)

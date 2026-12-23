@@ -38,70 +38,76 @@ fun HeroStatusCard(
     footer: String? = null,
     actions: (@Composable () -> Unit)? = null
 ) {
-    val accent = when (status) {
-        is UserCurrentStatus.InClass -> ActivityCategory.fromKey(status.currentSchedule.category, status.currentSchedule.title).accentColor
-        is UserCurrentStatus.Override -> MaterialTheme.colorScheme.primary
-        is UserCurrentStatus.Error, is UserCurrentStatus.Loading -> TextSecondary
-        else -> StatusGreenText
+    // The top of the card takes the colour of what the person is doing: rose while busy, mint while
+    // free and violet for a status they shared. What can be done about it sits below, on the plain card.
+    val fill = when (status) {
+        is UserCurrentStatus.InClass -> FillRose
+        is UserCurrentStatus.Override -> FillViolet
+        is UserCurrentStatus.Error, is UserCurrentStatus.Loading -> InnerBg
+        else -> FillMint
     }
-    NearCard(modifier.animateContentSize(), shape = RoundedCornerShape(24.dp), color = HeroGradient.last(), border = HeroBorder,
-        padding = PaddingValues(0.dp)) {
-        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(HeroGradient)).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ProfileAvatar(status.displayName, Modifier.size(46.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Eyebrow(heading, color = MaterialTheme.colorScheme.primary)
-                    Text(status.displayName, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
-                }
-            }
-            Surface(shape = CircleShape, color = TextPrimary.copy(alpha = .08f), contentColor = TextPrimary,
-                border = BorderStroke(1.dp, CardBorder)) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (status is UserCurrentStatus.InClass || status is UserCurrentStatus.Override) {
-                        Box(Modifier.size(6.dp).background(accent, CircleShape))
+    val ink = when (status) {
+        is UserCurrentStatus.InClass -> OnFillRose
+        is UserCurrentStatus.Override -> OnFillViolet
+        is UserCurrentStatus.Error, is UserCurrentStatus.Loading -> TextPrimary
+        else -> OnFillMint
+    }
+    Surface(modifier.fillMaxWidth().animateContentSize(), shape = RoundedCornerShape(28.dp), color = CardBg, contentColor = TextPrimary,
+        border = BorderStroke(1.dp, CardBorder), shadowElevation = if (IsLightTheme) 6.dp else 0.dp) {
+        Column(Modifier.fillMaxWidth()) {
+            CompositionLocalProvider(LocalContentColor provides ink) {
+                Column(Modifier.fillMaxWidth().background(fill).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ProfileAvatar(status.displayName, Modifier.size(56.dp), fill = ink, ink = fill)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Eyebrow(heading, color = ink)
+                            Text(status.displayName, style = MaterialTheme.typography.headlineMedium, color = ink)
+                        }
                     }
-                    Text(when (status) {
-                        is UserCurrentStatus.InClass -> if (status.onTheWay) "En camino" else "Actividad en curso"
-                        is UserCurrentStatus.Override -> "Estado compartido"
-                        is UserCurrentStatus.Loading -> "Consultando"
-                        is UserCurrentStatus.Error -> "Sin información"
-                        else -> "Según el horario"
-                    }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Surface(shape = CircleShape, color = ink, contentColor = fill) {
+                        Text(when (status) {
+                            is UserCurrentStatus.InClass -> if (status.onTheWay) "En camino" else "Actividad en curso"
+                            is UserCurrentStatus.Override -> "Estado compartido"
+                            is UserCurrentStatus.Loading -> "Consultando"
+                            is UserCurrentStatus.Error -> "Sin información"
+                            else -> "Según el horario"
+                        }, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    val title = when (status) {
+                        is UserCurrentStatus.InClass -> status.headline
+                        is UserCurrentStatus.Override -> status.customLocation
+                        is UserCurrentStatus.Loading -> "Consultando actividad…"
+                        is UserCurrentStatus.Error -> "Estado no disponible"
+                        else -> "Sin actividad en curso"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(title, style = MaterialTheme.typography.headlineSmall, color = ink)
+                        Text(listOfNotNull(status.place, when (status) {
+                            is UserCurrentStatus.InClass -> listOf(status.currentSchedule.location,
+                                "Termina en ${formatDurationMinutes(status.remainingMinutes)}").filter { it.isNotBlank() }.joinToString(" · ")
+                            is UserCurrentStatus.Override -> status.customMessage ?: "Al terminar este estado, se mostrará el horario."
+                            is UserCurrentStatus.Loading -> "Preparando la información de hoy"
+                            is UserCurrentStatus.Error -> status.message
+                            else -> if (status.place != null) "Según el horario de hoy" else "Según el horario de hoy. La ubicación no se comparte en tiempo real."
+                        }).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = ink)
+                    }
+                    if (status is UserCurrentStatus.InClass) {
+                        val progress by animateFloatAsState(status.progress.coerceIn(0f, 1f), tween(800), label = "activityProgress")
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(10.dp),
+                            color = ink, trackColor = ink.copy(alpha = .2f), gapSize = 0.dp, drawStopIndicator = {})
+                    }
                 }
             }
-            val title = when (status) {
-                is UserCurrentStatus.InClass -> status.headline
-                is UserCurrentStatus.Override -> status.customLocation
-                is UserCurrentStatus.Loading -> "Consultando actividad…"
-                is UserCurrentStatus.Error -> "Estado no disponible"
-                else -> "Sin actividad en curso"
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text(listOfNotNull(status.place, when (status) {
-                    is UserCurrentStatus.InClass -> listOf(status.currentSchedule.location,
-                        "Termina en ${formatDurationMinutes(status.remainingMinutes)}").filter { it.isNotBlank() }.joinToString(" · ")
-                    is UserCurrentStatus.Override -> status.customMessage ?: "Al terminar este estado, se mostrará el horario."
-                    is UserCurrentStatus.Loading -> "Preparando la información de hoy"
-                    is UserCurrentStatus.Error -> status.message
-                    else -> if (status.place != null) "Según el horario de hoy" else "Según el horario de hoy. La ubicación no se comparte en tiempo real."
-                }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            if (status is UserCurrentStatus.InClass) {
-                val progress by animateFloatAsState(status.progress.coerceIn(0f, 1f), tween(800), label = "activityProgress")
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp),
-                    color = accent, trackColor = TextPrimary.copy(alpha = .12f), gapSize = 0.dp, drawStopIndicator = {})
-            }
-            footer?.let {
-                HorizontalDivider(color = CardBorder)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Schedule, null, Modifier.size(15.dp), tint = TextSecondary)
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            if (footer != null || actions != null) Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                footer?.let {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.Schedule, null, Modifier.size(15.dp), tint = TextSecondary)
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
                 }
+                actions?.invoke()
             }
-            actions?.invoke()
         }
     }
 }

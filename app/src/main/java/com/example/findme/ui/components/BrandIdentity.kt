@@ -60,13 +60,19 @@ fun BrandWelcome(eyebrow: String, title: String, subtitle: String) {
     }
 }
 
+/**
+ * The initial of a person on a disc. With [fill] and [ink] the disc takes the colour of what the person
+ * is doing; without them it is the plain disc with a fine ring.
+ */
 @Composable
-fun ProfileAvatar(name: String, modifier: Modifier = Modifier) {
-    // A plain disc with a fine ring: lavender with a violet letter in light, night with a cream letter in dark.
-    Box(modifier.size(50.dp).background(if (IsLightTheme) AccentContainer else InnerBg, CircleShape)
-        .border(1.5.dp, if (IsLightTheme) MaterialTheme.colorScheme.primary.copy(alpha = .25f) else CardBorder, CircleShape),
+fun ProfileAvatar(name: String, modifier: Modifier = Modifier, fill: androidx.compose.ui.graphics.Color? = null,
+    ink: androidx.compose.ui.graphics.Color? = null) {
+    val disc = fill ?: if (IsLightTheme) AccentContainer else InnerBg
+    val letter = ink ?: if (IsLightTheme) MaterialTheme.colorScheme.primary else TextPrimary
+    Box(modifier.size(50.dp).background(disc, CircleShape).then(
+        if (fill != null) Modifier
+        else Modifier.border(1.5.dp, if (IsLightTheme) MaterialTheme.colorScheme.primary.copy(alpha = .25f) else CardBorder, CircleShape)),
         contentAlignment = Alignment.Center) {
-        Text(name.take(1).uppercase(), color = if (IsLightTheme) MaterialTheme.colorScheme.primary else TextPrimary,
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(name.take(1).uppercase(), color = letter, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
     }
 }
