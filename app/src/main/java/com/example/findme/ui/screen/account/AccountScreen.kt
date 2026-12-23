@@ -1557,9 +1557,8 @@ private fun CalendarImportSheet(result: com.example.findme.domain.model.IcsResul
     }
 }
 
-/** Upcoming pauses, with the way to add one. Past pauses are not shown. */
+/** The pauses still to come; a new one is added from the tile above. Past pauses are not shown. */
 @Composable
-/** The pauses still to come; a new one is added from the tile above. */
 private fun SchedulePausesPanel(state: AccountState, today: LocalDate, onDelete: (SchedulePause) -> Unit) {
     val upcoming = state.pauses.filter { it.userId == state.profile?.id && it.range()?.second?.isBefore(today) == false }
         .sortedBy { it.startDate }
