@@ -43,11 +43,11 @@ class RosterImportTest {
                 text(58.0, y, "(${index + 1})") + text(80.0, y + .2, name) + cells(y, codes)
             }.joinToString("") + extra
 
-    private fun pdf(content: String): ByteArray {
+    private fun pdf(content: String, fonts: String = ""): ByteArray {
         val packed = ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(content.toByteArray(Charsets.ISO_8859_1)) } }.toByteArray()
-        val head = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/Resources<</Font<</F1 5 0 R>>>>>>\nendobj\n" +
+        val head = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/Resources<</Font<</F1 5 0 R/F2 6 0 R/F3 8 0 R>>>>>>\nendobj\n" +
             "3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 4 0 R>>\nendobj\n" +
-            "5 0 obj\n<</Type/Font/Subtype/TrueType/Encoding/WinAnsiEncoding>>\nendobj\n4 0 obj\n<</Filter/FlateDecode/Length ${packed.size}>>\nstream\n"
+            "5 0 obj\n<</Type/Font/Subtype/TrueType/Encoding/WinAnsiEncoding>>\nendobj\n${fonts}4 0 obj\n<</Filter/FlateDecode/Length ${packed.size}>>\nstream\n"
         return head.toByteArray(Charsets.ISO_8859_1) + packed + "\nendstream\nendobj\n%%EOF".toByteArray()
     }
     private fun roster(content: String) = RosterImport.parse(PdfTextReader.read(pdf(content)))
@@ -155,6 +155,43 @@ class RosterImportTest {
         assertEquals(21, plan.save.size)
         assertEquals("2027-01-12" to "class", plan.clashes.single().let { it.first.oneOffDate to it.second.id })
         assertTrue(plan.removeBefore.isEmpty() && plan.removeAfter.isEmpty())
+    }
+
+    @Test fun shiftsThatOverlapEachOtherAreLeftOut() {
+        val long = mapOf("1" to RosterShift("07:00", "19:00"), "2" to RosterShift("19:00", "08:00"))
+        fun rows(vararg codes: String) = RosterImport.activities(january, codes.toList() + List(31 - codes.size) { "D" }, long, "Trabajo", "", "me")
+        val new = RosterImport.plan(emptyList(), january, rows("2", "1"), "me", first)
+        assertEquals(listOf("2027-01-01"), new.save.map { it.oneOffDate })
+        assertEquals("2027-01-02", new.clashes.single().first.oneOffDate)
+        // The night was already imported and stays.
+        val again = RosterImport.plan(saved(rows("2")), january, rows("2", "1"), "me", first)
+        assertTrue(again.save.isEmpty() && again.removed == 0)
+        assertEquals(1, again.clashes.size)
+    }
+
+    private val otherFonts = "6 0 obj\n<</Type/Font/Subtype/Type0/Encoding/Identity-H/DescendantFonts[7 0 R]/ToUnicode 9 0 R>>\nendobj\n" +
+        "7 0 obj\n<</Type/Font/Subtype/CIDFontType2/DW 600/W[1[500 700] 3 4 900]>>\nendobj\n" +
+        "8 0 obj\n<</Type/Font/Subtype/Type3/FontMatrix[.0005 0 0 -.0005 0 0]/FirstChar 1/Widths[1000 1400 1800 1800]/ToUnicode 10 0 R>>\nendobj\n" +
+        "9 0 obj\n<</Length 100>>\nstream\n1 beginbfchar\n<0001> <00D1>\nendbfchar\n1 beginbfrange\n<0002> <0004> <0041>\nendbfrange\nendstream\nendobj\n" +
+        "10 0 obj\n<</Length 100>>\nstream\n1 beginbfrange\n<01> <04> [<00D1> <0041> <0042> <0043>]\nendbfrange\nendstream\nendobj\n"
+
+    @Test fun readsFontsWithTheirOwnCodes() {
+        val (composite, type3) = PdfTextReader.read(pdf("BT /F2 10 Tf 1 0 0 1 100 50 Tm <0001000200030004> Tj ET\n" +
+            "BT /F3 10 Tf 1 0 0 1 100 30 Tm <01020304> Tj ET\n", otherFonts)).single()
+        for (piece in listOf(composite, type3)) {
+            assertEquals("ÑABC", piece.text)
+            assertEquals(30.0, piece.width, .001)
+            assertEquals(115.0, piece.center, .001)
+        }
+    }
+
+    @Test fun lettersPlacedOneByOneFormOnePieceButCellsStayApart() {
+        val pieces = PdfTextReader.read(pdf("1 0 0 -1 0 300 cm BT /F2 10 Tf 1 0 0 -1 0 0 Tm 100 -20 Td <0002> Tj 7 0 Td <0003> Tj 9 0 Td <0004> Tj 20 0 Td <0002> Tj ET\n",
+            otherFonts)).single()
+        assertEquals(listOf("ABC", "A"), pieces.map { it.text })
+        assertEquals(listOf(100.0, 136.0), pieces.map { it.x })
+        assertEquals(280.0, pieces[0].y, .001)
+        assertEquals(25.0, pieces[0].width, .001)
     }
 
     /** Checks a real file kept outside the repository: NEAR_ROSTER_PDF=path ./gradlew testDebugUnitTest */
