@@ -472,6 +472,11 @@ class AccountRepository internal constructor(private val backend: NearSupabase) 
         client.postgrest["personal_schedule"].delete { filter { eq("id", id); eq("user_id", userId()) } }
     }
 
+    suspend fun deleteSchedules(ids: List<String>) {
+        if (ids.isEmpty()) return
+        client.postgrest["personal_schedule"].delete { filter { isIn("id", ids); eq("user_id", userId()) } }
+    }
+
     suspend fun setStatus(text: String, minutes: Long) {
         require(text.trim().length in 1..120)
         require(minutes in 1..1440)

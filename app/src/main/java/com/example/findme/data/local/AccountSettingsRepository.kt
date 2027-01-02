@@ -42,7 +42,11 @@ data class PersonalOptions(
     val activityRules: Map<String, List<KindReminder>> = emptyMap(),
     val pausedDay: String? = null,
     val skipped: Map<String, Long> = emptyMap(),
-    val snoozes: Map<String, Long> = emptyMap()
+    val snoozes: Map<String, Long> = emptyMap(),
+    /** The person's own name in the work roster, to find their row again next month. */
+    val rosterName: String = "",
+    /** Hours of each roster code as "HH:mm-HH:mm"; empty for a code that is a day off. */
+    val rosterShifts: Map<String, String> = emptyMap()
 ) {
     fun silenced(person: String, now: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): Boolean {
         if ((mutedUntil[person] ?: 0L) > now.toInstant().toEpochMilli()) return true
