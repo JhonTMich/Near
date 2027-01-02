@@ -1414,7 +1414,7 @@ private fun ScheduleManager(state: AccountState, actions: AccountActions, calend
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ToolTile(Icons.Default.BeachAccess, "Pausar mi horario", FillMint, OnFillMint, enabled = !state.busy,
             modifier = Modifier.weight(1f)) { pausing = true }
-        CalendarImportPanel(state, actions, zone, today, Modifier.weight(1f)) { importProblem = it }
+        ScheduleImportPanel(state, actions, zone, today, Modifier.weight(1f)) { importProblem = it }
         ProtectedTimeButton(state, actions, Modifier.weight(1f))
     }
     importProblem?.let { FormProblem(it) }
@@ -1476,43 +1476,63 @@ private fun SchedulePause.rangeLabel(): String = range()?.let { (start, end) ->
     if (start == end) start.format(shortDate) else "${start.format(shortDate)} al ${end.format(shortDate)}"
 } ?: "$startDate al $endDate"
 
-/** Opens a calendar file (.ics) and lets the person choose what to add before anything is saved. */
+/** Opens a calendar (.ics) or a shift roster (PDF) and lets the person review it before anything is saved. */
 @Composable
-private fun CalendarImportPanel(state: AccountState, actions: AccountActions, zone: ZoneId, today: LocalDate,
+private fun ScheduleImportPanel(state: AccountState, actions: AccountActions, zone: ZoneId, today: LocalDate,
     modifier: Modifier = Modifier, onProblem: (String?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<com.example.findme.domain.model.IcsResult?>(null) }
+    var roster by remember { mutableStateOf<com.example.findme.domain.model.Roster?>(null) }
+    var reading by remember { mutableStateOf(false) }
     val open = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val text = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        // Read at most one byte past the limit, so a huge file is rejected without loading it.
-                        val limit = com.example.findme.domain.model.IcsImport.MAX_BYTES
-                        val out = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (out.size() <= limit) {
-                            val read = input.read(buffer, 0, minOf(buffer.size, limit + 1 - out.size()))
-                            if (read < 0) break
-                            out.write(buffer, 0, read)
+            reading = true
+            try {
+                withContext(kotlinx.coroutines.Dispatchers.IO) { readImportFile(context, uri) }.let { bytes ->
+                    if (com.example.findme.domain.model.PdfTextReader.isPdf(bytes)) {
+                        roster = withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            com.example.findme.domain.model.RosterImport.parse(com.example.findme.domain.model.PdfTextReader.read(bytes))
                         }
-                        if (out.size() > limit) null else out.toString(Charsets.UTF_8.name())
+                    } else {
+                        require(bytes.size <= com.example.findme.domain.model.IcsImport.MAX_BYTES) { "Elige un calendario .ics de menos de 1 MB." }
+                        val parsed = com.example.findme.domain.model.IcsImport.parse(bytes.toString(Charsets.UTF_8), zone, today)
+                        require(parsed.candidates.isNotEmpty()) { "El archivo no tiene eventos con hora que Near pueda añadir." }
+                        result = parsed
                     }
-                }.getOrNull()
-            }
-            if (text == null) { onProblem("No se pudo leer el archivo. Elige un calendario .ics de menos de 1 MB."); return@launch }
-            val parsed = com.example.findme.domain.model.IcsImport.parse(text, zone, today)
-            if (parsed.candidates.isEmpty()) onProblem("El archivo no tiene eventos con hora que Near pueda añadir.")
-            else { onProblem(null); result = parsed }
+                }
+                onProblem(null)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (problem: IllegalArgumentException) { onProblem(problem.message ?: "No se pudo leer el archivo.") }
+            // A damaged file can break the reader in many ways; none of them should close the app.
+            catch (_: Exception) { onProblem("No se pudo leer el archivo. Elige un calendario .ics o un rol de turnos en PDF.") }
+            finally { reading = false }
         }
     }
-    ToolTile(Icons.Default.UploadFile, "Importar un calendario .ics", FillViolet, OnFillViolet, enabled = !state.busy, modifier = modifier) {
-        open.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/octet-stream", "text/plain"))
+    ToolTile(Icons.Default.UploadFile, if (reading) "Leyendo el archivo…" else "Importar calendario o rol PDF", FillViolet, OnFillViolet,
+        enabled = !state.busy && !reading, modifier = modifier) {
+        open.launch(arrayOf("application/pdf", "text/calendar", "text/x-vcalendar", "application/octet-stream", "text/plain"))
     }
     result?.let { parsed -> CalendarImportSheet(parsed, state, actions) { result = null } }
+    roster?.let { read -> RosterImportSheet(read, state, actions, today) { roster = null } }
+}
+
+/** Reads at most one byte past the limit, so a huge file is rejected without loading it. */
+private fun readImportFile(context: android.content.Context, uri: android.net.Uri): ByteArray {
+    val limit = com.example.findme.domain.model.PdfTextReader.MAX_BYTES
+    val out = java.io.ByteArrayOutputStream()
+    requireNotNull(context.contentResolver.openInputStream(uri)) { "No se pudo abrir el archivo." }.use { input ->
+        val buffer = ByteArray(8192)
+        while (out.size() <= limit) {
+            val read = input.read(buffer, 0, minOf(buffer.size, limit + 1 - out.size()))
+            if (read < 0) break
+            out.write(buffer, 0, read)
+        }
+    }
+    require(out.size() <= limit) { "El archivo pesa demasiado. Elige uno de menos de 5 MB." }
+    return out.toByteArray()
 }
 
 @Composable
@@ -1943,7 +1963,7 @@ private fun <T> ScheduleChoice(
 
 /** A single, calm notice shown next to the save action instead of live red text. */
 @Composable
-private fun FormProblem(message: String) {
+internal fun FormProblem(message: String) {
     val error = MaterialTheme.colorScheme.error
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(error.copy(alpha = .08f))
         .semantics { liveRegion = LiveRegionMode.Polite }
@@ -1955,7 +1975,7 @@ private fun FormProblem(message: String) {
 }
 
 @Composable
-private fun TimeField(value: String, change: (String) -> Unit, label: String) {
+internal fun TimeField(value: String, change: (String) -> Unit, label: String) {
     var picking by rememberSaveable { mutableStateOf(false) }
     SelectField(label, formatScheduleTime(value), onClick = { picking = true }, expanded = picking,
         trailing = Icons.Default.Schedule)
@@ -3743,7 +3763,7 @@ private fun EmptyPanel(icon: ImageVector, title: String, description: String) {
 }
 
 @Composable
-private fun Sheet(
+internal fun Sheet(
     dismiss: () -> Unit,
     title: String,
     description: String? = null,
@@ -3780,7 +3800,7 @@ private fun Sheet(
 }
 
 @Composable
-private fun Field(value: String, change: (String) -> Unit, label: String, placeholder: String? = null, keyboard: KeyboardOptions = KeyboardOptions.Default,
+internal fun Field(value: String, change: (String) -> Unit, label: String, placeholder: String? = null, keyboard: KeyboardOptions = KeyboardOptions.Default,
     leading: androidx.compose.ui.graphics.vector.ImageVector? = null, trailing: (@Composable () -> Unit)? = null,
     hidden: Boolean = false, enabled: Boolean = true, isError: Boolean = false) {
     OutlinedTextField(value, change, label = { Text(label) }, placeholder = placeholder?.let { { Text(it) } },

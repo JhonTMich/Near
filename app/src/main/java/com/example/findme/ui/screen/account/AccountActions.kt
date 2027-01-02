@@ -45,6 +45,8 @@ interface AccountActions {
     fun undoDelete(id: String) {}
     fun deleteSchedule(id: String) {}
     fun importSchedules(draftId: String, activities: List<ScheduleDto>) {}
+    /** Makes [month] match the shifts of a roster, replacing those of an earlier import from today on. */
+    fun importRoster(draftId: String, month: java.time.YearMonth, activities: List<ScheduleDto>) {}
     /** [start] and [end] are inclusive "yyyy-MM-dd" dates in the owner's zone. */
     fun addPause(draftId: String, title: String, start: String, end: String) {}
     fun deletePause(id: String) {}

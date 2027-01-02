@@ -882,6 +882,38 @@ class AccountViewModel internal constructor(
         snapshotMutex.withLock { saveCurrentCache() }
         publishWidgetSnapshot()
     }
+    override fun importRoster(draftId: String, month: java.time.YearMonth, activities: List<ScheduleDto>) = perform {
+        val ownerId = repository.userId()
+        require(activities.all { it.userId == ownerId })
+        val zone = runCatching { ZoneId.of(_state.value.profile?.timezone) }.getOrDefault(ZoneId.systemDefault())
+        val plan = com.example.findme.domain.model.RosterImport.plan(_state.value.schedules, month, activities, ownerId,
+            java.time.LocalDate.now(zone))
+        activities.firstNotNullOfOrNull { validateSchedule(it.dayOfWeek, it.startTime, it.endTime, it.title, it.endsNextDay) }
+            ?.let { throw IllegalArgumentException(it) }
+        // Each step is shown as soon as the server accepts it, so a retry after a failure continues from there.
+        fun show(removed: List<String>, saved: List<ScheduleDto>) {
+            val ids = removed.toSet() + saved.map { it.id }
+            allSchedules = allSchedules.filterNot { it.id in ids } + saved
+            _state.update { old -> old.copy(schedules = old.schedules.filterNot { it.id in ids } + saved) }
+        }
+        scheduleSync.beginWrite()
+        try {
+            repository.deleteSchedules(plan.removeBefore)
+            show(plan.removeBefore, emptyList())
+            if (plan.save.isNotEmpty()) show(emptyList(), repository.importSchedules(plan.save).withPauses(_state.value.pauses))
+            repository.deleteSchedules(plan.removeAfter)
+            if (repository.auth.currentUserOrNull()?.id != ownerId) return@perform
+            show(plan.removeAfter, emptyList())
+            val parts = listOfNotNull(
+                plan.save.size.takeIf { it > 0 }?.let { if (it == 1) "1 turno guardado" else "$it turnos guardados" },
+                plan.removed.takeIf { it > 0 }?.let { if (it == 1) "1 anterior quitado" else "$it anteriores quitados" },
+                plan.clashes.size.takeIf { it > 0 }?.let { if (it == 1) "1 omitido por cruce" else "$it omitidos por cruce" })
+            _state.update { it.copy(savedScheduleDraftId = draftId,
+                notice = if (parts.isEmpty()) "Tu horario ya estaba al día con el rol." else parts.joinToString(", ") + ".") }
+        } finally { scheduleSync.finishWrite() }
+        snapshotMutex.withLock { saveCurrentCache() }
+        publishWidgetSnapshot()
+    }
     override fun changeScheduleOccurrence(draftId: String, id: String, originalDate: String, change: ScheduleException?) =
         changeOccurrence(draftId, id, originalDate, change, null)
 

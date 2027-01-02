@@ -12,7 +12,7 @@ Diez funciones añadidas en la rama `feature/nuevas-funciones`, cada una en su p
 | 6 | Estado hasta una hora | — | «Hasta…» en el editor de estado |
 | 7 | Widget «Near · Tu gente» | — | Widget nuevo, redimensionable |
 | 8 | Estado automático por lugar | — (los lugares no salen del teléfono) | Perfil → «Estado automático por lugar» |
-| 9 | Importar un calendario `.ics` | — | Horario → «Importar un calendario» |
+| 9 | Importar un calendario `.ics` | — | Horario → «Importar calendario o rol PDF» |
 | 10 | Grupos privados | `person_groups`, `person_group_members` | Chips de grupo en Personas |
 
 ## Antes de publicar el APK
@@ -51,6 +51,21 @@ La app funciona aunque falten las migraciones: cada sección nueva se lee por se
 - Durante una actividad **presencial** de una de esas categorías, la app y el widget muestran «Yendo a IoT · Empezó a las 3:00» en lugar de «En clase». Al llegar a su lugar pasa a la actividad normal. Las actividades **virtuales**, y las de una categoría sin lugar guardado, nunca cambian.
 - Requiere la migración `lugar_actual_categorias_pendientes`. Sin ella el lugar se sigue enviando sin la columna, y las versiones anteriores de la app la ignoran y muestran la actividad como antes.
 - **Aviso de tardanza (solo para ti):** con «Antes de tus actividades» activado, a los 5 min de empezar una actividad presencial con lugar llega «IoT empezó hace 5 min · Aún no llegas a «En la universidad»». Antes de avisar se comprueba la ubicación, si hay permiso «Todo el tiempo». No se registra como tardanza en la asistencia.
+
+### Rol de turnos en PDF
+
+Horario → «Importar calendario o rol PDF» también lee roles mensuales con una fila por persona y una columna por día.
+
+- **Lectura.** `PdfTextReader` obtiene el texto y su posición sin librerías externas, y `RosterImport` asigna cada celda a su día. Una fila solo se puede elegir si se leyeron todos sus días. Se comprueban el mes, los días de la semana y los totales «Turno N», si existen.
+- **Códigos.** El rol no trae las horas: la persona indica las de cada código la primera vez y quedan guardadas en el teléfono, junto con su nombre. `D` y `V` empiezan como días libres.
+- **Guardado.** Cada turno es una actividad de trabajo de una sola fecha, con un identificador que depende de la cuenta y la fecha. Al importar un rol corregido se actualizan los turnos y se quitan los que ya no están. Los días pasados no cambian y los cruces con otras actividades se omiten y se avisan. No necesita migraciones.
+- **Límites.** No lee fotos, escaneos ni archivos protegidos.
+
+Los roles contienen nombres de otras personas: no los subas al repositorio. Para probar uno real, indica su ruta:
+
+```powershell
+$env:NEAR_ROSTER_PDF = "C:\ruta\rol.pdf"; ./gradlew :app:testDebugUnitTest --tests "*RosterImportTest*" -i
+```
 
 ## Pruebas
 
