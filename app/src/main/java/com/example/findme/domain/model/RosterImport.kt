@@ -173,8 +173,14 @@ object RosterImport {
         val wanted = activities.filter { it.id in ids }
         val kept = wanted.filter { new -> before.any { it.sameShift(new) } }
         val changed = wanted - kept.toSet()
-        val clashes = changed.mapNotNull { new -> findScheduleConflict(others, new)?.let { new to it } }
-        val save = changed - clashes.map { it.first }.toSet()
+        val save = mutableListOf<ScheduleDto>()
+        val clashes = mutableListOf<Pair<ScheduleDto, ScheduleDto>>()
+        // Also against each other: with long hours a night can reach the next day's shift, and the server
+        // rejects the whole month if a single pair overlaps.
+        changed.forEach { new ->
+            val clash = findScheduleConflict(others + kept + save, new)
+            if (clash == null) save += new else clashes += new to clash
+        }
         val savedIds = (save + kept).mapTo(mutableSetOf()) { it.id }
         val gone = before.filter { it.id !in savedIds }
         // The server rejects overlaps row by row, so an old shift in the way of a new one has to go before.
